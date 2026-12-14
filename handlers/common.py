@@ -1,0 +1,84 @@
+"""Общие помощники для обработчиков."""
+import html
+import time
+
+from aiogram import F
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from config import ADMIN_IDS
+from services import botpool
+from services.i18n import t, variants
+
+
+def esc(value):
+    return html.escape("" if value is None else str(value))
+
+
+def is_admin(user_id):
+    return int(user_id) in ADMIN_IDS
+
+
+def menu_btn(key):
+    """Фильтр: текст сообщения равен кнопке `key` на любом языке."""
+    return F.text.in_(variants(key))
+
+
+def fmt_dt(dt):
+    return dt.strftime("%d.%m.%Y %H:%M UTC") if dt else "—"
+
+
+def fmt_date(dt):
+    return dt.strftime("%d.%m.%Y") if dt else "—"
+
+
+async def ref_link(bot, user_id):
+    return f"https://t.me/{await botpool.bot_username(bot)}?start=ref_{user_id}"
+
+
+async def safe_edit(message, text, reply_markup=None, **kw):
+    """edit_text, который не падает на «message is not modified»."""
+    try:
+        await message.edit_text(text, reply_markup=reply_markup, **kw)
+    except TelegramBadRequest as e:
+        if "not modified" not in str(e):
+            try:
+                await message.answer(text, reply_markup=reply_markup, **kw)
+            except Exception:
+                pass
+
+
+from services import theme as _theme
+
+
+def kb(rows):
+    """rows: [[(text, callback_or_url), ...], ...]; url, если начинается с http."""
+    out = []
+    for row in rows:
+        line = []
+        for text, target in row:
+            extra = {"style": _theme.style_for(text)} if _theme.modern() and _theme.style_for(text) else {}
+            if str(target).startswith(("http://", "https://", "tg://")):
+                line.append(InlineKeyboardButton(text=text, url=target, **extra))
+            else:
+                line.append(InlineKeyboardButton(text=text, callback_data=target, **extra))
+        out.append(line)
+    return InlineKeyboardMarkup(inline_keyboard=out)
+
+
+def menu_row(lang):
+    return [(t(lang, "btn_menu"), "menu")]
+
+
+# простая защита от спама нажатиями: не чаще 1 раза в `sec` на ключ
+_last = {}
+
+
+def throttled(key, sec=1.0):
+    now = time.monotonic()
+    if now - _last.get(key, 0) < sec:
+        return True
+    _last[key] = now
+    if len(_last) > 5000:
+        _last.clear()
+    return False

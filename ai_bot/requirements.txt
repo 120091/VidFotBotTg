@@ -1,0 +1,6 @@
+aiogram>=3.27,<3.33
+aiohttp>=3.9
+python-dotenv>=1.0
+python-docx>=1.1
+openpyxl>=3.1
+reportlab>=4.0
