@@ -5,7 +5,7 @@
 """
 import math
 
-from database.db import conn_ctx, get_setting, ledger_apply, now_str, scale
+from database.db import conn_ctx, get_setting, ledger_apply, now_str, scale, table_columns
 
 EVENT_COLS = {
     "mult_photo": "REAL DEFAULT 1",      # награда автору за фото
@@ -32,7 +32,7 @@ def ensure_schema():
     _gm.ensure_schema()
     with conn_ctx() as c:
         def add(table, col, decl):
-            cols = [r[1] for r in c.execute(f"PRAGMA table_info({table})")]
+            cols = table_columns(c, table)
             if col not in cols:
                 c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         add("users", "xp", "INTEGER NOT NULL DEFAULT 0")
@@ -233,7 +233,7 @@ def claim_daily(user_id):
         streak = min(streak, 7)
         nc = base + streak - 1
         ledger_apply(conn, user_id, nc, "Ежедневный бонус", "daily", ref=f"daily:{user_id}:{today}")
-        conn.execute("INSERT OR REPLACE INTO daily_bonus VALUES (?,?,?)", (int(user_id), today, streak))
+        conn.execute("INSERT INTO daily_bonus VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET last_day = excluded.last_day, streak = excluded.streak", (int(user_id), today, streak))
         return True, nc, streak
 
 

@@ -180,7 +180,7 @@ def process_top_vip(now=None):
                                 VALUES (?, ?, ?, ?)""", (f"{mode}{pfx}:{key}", r["uid"], rank, days))
                 winners.append({"user_id": r["uid"], "rank": rank, "until": new, "days": days,
                                 "kind": category})
-            conn.execute("INSERT OR REPLACE INTO schema_info VALUES (?, ?)", (marker, now_str()))
+            conn.execute("INSERT INTO schema_info VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (marker, now_str()))
     return winners
 
 
@@ -491,7 +491,7 @@ def submit_mirror(user_id, bot_username, note=""):
     with tx() as conn:
         if conn.execute("""
             SELECT 1 FROM mirror_submissions
-            WHERE bot_username = ? COLLATE NOCASE AND status IN ('pending', 'approved')
+            WHERE LOWER(bot_username) = LOWER(?) AND status IN ('pending', 'approved')
         """, (bot_username,)).fetchone():
             raise ValueError("Этот бот уже подан или одобрен")
         pending = conn.execute("""

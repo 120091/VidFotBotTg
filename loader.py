@@ -1,8 +1,8 @@
 """Общие объекты основного бота. Токены читаются только из .env."""
 from aiogram import Dispatcher
-from aiogram.fsm.storage.memory import MemoryStorage
-
 from config import BOT_TOKEN, MIRROR_BOT_TOKENS
+from database.db import get_connection
+from database.fsm_storage import DatabaseFSMStorage
 from services import botpool
 
 if not BOT_TOKEN:
@@ -19,4 +19,4 @@ for _tok in MIRROR_BOT_TOKENS:
     botpool.register(_b)
     mirror_bots.append(_b)
 
-dp = Dispatcher(storage=MemoryStorage())
+dp = Dispatcher(storage=DatabaseFSMStorage(get_connection))

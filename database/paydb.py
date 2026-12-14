@@ -10,22 +10,23 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import timedelta
 
-from config import PAY_DB_NAME
-from database.db import DT_FMT, utcnow
+from config import PAY_DATABASE_URL, PAY_DB_NAME
+from database.db import DT_FMT, table_columns, utcnow
+from database.pg_compat import connect as connect_db, is_remote
 
 
 @contextmanager
 def pay_conn():
-    conn = sqlite3.connect(str(PAY_DB_NAME), timeout=30, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout = 30000")
+    conn = connect_db(PAY_DB_NAME, url=PAY_DATABASE_URL, schema="nexora_pay")
+    if not is_remote(PAY_DATABASE_URL):
+        conn.execute("PRAGMA busy_timeout = 30000")
     try:
         yield conn
     finally:
         conn.close()
 
 
-def init_pay_db():
+def _init_pay_db_unlocked():
     with pay_conn() as c:
         c.execute("""CREATE TABLE IF NOT EXISTS pay_sources (
             user_id INTEGER PRIMARY KEY, bot_id INTEGER, at TIMESTAMP)""")
@@ -33,7 +34,7 @@ def init_pay_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
             amount INTEGER NOT NULL, charge_id TEXT NOT NULL UNIQUE,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
-        cols = {r["name"] for r in c.execute("PRAGMA table_info(payments)")}
+        cols = table_columns(c, "payments")
         for col, ddl in (
             ("bonus", "INTEGER DEFAULT 0"),
             ("kind", "TEXT"),                 # nc | vip | support | legacy
@@ -52,6 +53,21 @@ def init_pay_db():
                      nc = COALESCE(bonus, 0) WHERE kind IS NULL""")
         c.execute("CREATE INDEX IF NOT EXISTS idx_pay_user ON payments(user_id, id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_pay_status ON payments(status)")
+
+
+def init_pay_db():
+    if not is_remote(PAY_DATABASE_URL):
+        return _init_pay_db_unlocked()
+    lock_id = 614329806143
+    lock_conn = connect_db(PAY_DB_NAME, url=PAY_DATABASE_URL, schema="nexora_pay")
+    try:
+        lock_conn.execute("SELECT pg_advisory_lock(?)", (lock_id,))
+        try:
+            return _init_pay_db_unlocked()
+        finally:
+            lock_conn.execute("SELECT pg_advisory_unlock(?)", (lock_id,))
+    finally:
+        lock_conn.close()
 
 
 def set_source(user_id, bot_id):

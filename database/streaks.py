@@ -47,7 +47,7 @@ def touch(user_id):
         streak = (row["streak"] + 1) if row and row["last_day"] == yest else 1
         best = max(streak, row["best"] if row else 0)
         total = (row["days_total"] if row else 0) + 1
-        conn.execute("INSERT OR REPLACE INTO user_streak VALUES (?,?,?,?,?)",
+        conn.execute("INSERT INTO user_streak VALUES (?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET last_day = excluded.last_day, streak = excluded.streak, best = excluded.best, days_total = excluded.days_total",
                      (int(user_id), today, streak, best, total))
         nc = reward_for(streak)
         ms = milestone_bonus(streak)

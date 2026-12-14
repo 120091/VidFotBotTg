@@ -58,6 +58,11 @@ OWNER_IDS = frozenset(ADMIN_IDS)
 # ---------- базы данных ----------
 DB_NAME = Path(os.getenv("NEXORA_DB") or BASE_DIR / "nexora.db")
 PAY_DB_NAME = Path(os.getenv("NEXORA_PAY_DB") or BASE_DIR / "nexora_pay.db")
+# Vercel Functions have an ephemeral filesystem: set these to a managed PostgreSQL URL.
+# Main, Pay and AI use separate PostgreSQL schemas on the same Neon project by default.
+NEXORA_DATABASE_URL = (os.getenv("NEXORA_DATABASE_URL") or "").strip()
+PAY_DATABASE_URL = (os.getenv("PAY_DATABASE_URL") or NEXORA_DATABASE_URL).strip()
+AI_DATABASE_URL = (os.getenv("AI_DATABASE_URL") or NEXORA_DATABASE_URL).strip()
 BACKUP_DIR = Path(os.getenv("NEXORA_BACKUP_DIR") or BASE_DIR / "backups")
 
 # ---------- стартовые значения экономики ----------

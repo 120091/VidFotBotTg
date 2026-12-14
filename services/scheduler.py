@@ -109,6 +109,10 @@ async def memory_tick():
 
 
 async def autobackup():
+    # PostgreSQL backups must be managed by the database provider; Vercel's
+    # ephemeral filesystem is not a safe destination for local backup files.
+    if db.is_remote(db.NEXORA_DATABASE_URL) or db.is_remote(db.PAY_DATABASE_URL):
+        return
     hours = int(db.get_setting("autobackup_hours"))
     if hours <= 0:
         return
@@ -121,7 +125,7 @@ async def autobackup():
     await _backup_to_group(files)
     db.prune_backups(int(db.get_setting("autobackup_keep")))
     with db.conn_ctx() as c:
-        c.execute("INSERT OR REPLACE INTO schema_info (key, value) VALUES ('last_autobackup', ?)",
+        c.execute("INSERT INTO schema_info (key, value) VALUES ('last_autobackup', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                   (db.now_str(),))
 
 

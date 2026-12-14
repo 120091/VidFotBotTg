@@ -54,7 +54,7 @@ def check(lang, key, new_text):
 def set_text(lang, key, value):
     ensure()
     with conn_ctx() as c:
-        c.execute("INSERT OR REPLACE INTO text_overrides (lang, key, value, updated_at) VALUES (?,?,?,?)",
+        c.execute("INSERT INTO text_overrides (lang, key, value, updated_at) VALUES (?,?,?,?) ON CONFLICT(lang, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
                   (lang, key, value, now_str()))
     i18n.OVERRIDES[(lang, key)] = value
 

@@ -98,7 +98,7 @@ def cached_file(bot_id, content_id):
 
 def cache_file(bot_id, content_id, file_id):
     with conn_ctx() as c:
-        c.execute("INSERT OR REPLACE INTO partner_file_cache VALUES (?,?,?)",
+        c.execute("INSERT INTO partner_file_cache VALUES (?,?,?) ON CONFLICT(bot_id, content_id) DO UPDATE SET file_id = excluded.file_id",
                   (int(bot_id), int(content_id), file_id))
 
 

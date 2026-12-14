@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 import config
+from database.pg_compat import connect as connect_db, is_remote
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(user_id INTEGER PRIMARY KEY, lang TEXT, model TEXT DEFAULT 'auto',
@@ -29,10 +30,10 @@ def day():
 
 @contextmanager
 def conn():
-    c = sqlite3.connect(str(config.DB_PATH), timeout=30, isolation_level=None)
-    c.row_factory = sqlite3.Row
-    c.execute("PRAGMA journal_mode=WAL")
-    c.execute("PRAGMA busy_timeout=30000")
+    c = connect_db(config.DB_PATH, url=config.AI_DATABASE_URL, schema="nexora_ai")
+    if not is_remote(config.AI_DATABASE_URL):
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA busy_timeout=30000")
     try:
         yield c
     finally:
@@ -41,7 +42,15 @@ def conn():
 
 def init():
     with conn() as c:
-        c.executescript(_SCHEMA)
+        lock_id = 614329806144
+        remote = is_remote(config.AI_DATABASE_URL)
+        if remote:
+            c.execute("SELECT pg_advisory_lock(?)", (lock_id,))
+        try:
+            c.executescript(_SCHEMA)
+        finally:
+            if remote:
+                c.execute("SELECT pg_advisory_unlock(?)", (lock_id,))
 
 
 def setting(k, default=None):

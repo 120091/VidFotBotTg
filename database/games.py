@@ -65,7 +65,7 @@ def banned(uid):
 def set_ban(uid, flag, reason=""):
     with conn_ctx() as c:
         if flag:
-            c.execute("INSERT OR REPLACE INTO game_bans VALUES (?,?,?)", (int(uid), reason, now_str()))
+            c.execute("INSERT INTO game_bans VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET reason = excluded.reason, created_at = excluded.created_at", (int(uid), reason, now_str()))
         else:
             c.execute("DELETE FROM game_bans WHERE user_id = ?", (int(uid),))
 

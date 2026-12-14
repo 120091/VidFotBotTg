@@ -17,7 +17,7 @@ from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.fsm.storage.memory import MemoryStorage
+from database.fsm_storage import DatabaseFSMStorage
 from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
@@ -29,7 +29,7 @@ from aiogram.types import (
 
 import config
 from database import pay_apps, paydb, shop
-from database.db import create_user, get_setting, get_user, guess_lang, init_db, user_exists
+from database.db import create_user, get_connection, get_setting, get_user, guess_lang, init_db, user_exists
 from services import crypto_pay, plans
 from services.stickers import send_sticker
 
@@ -41,7 +41,7 @@ from services.botpool import make_bot  # noqa: E402
 bot = make_bot(config.PAY_BOT_TOKEN)
 # Основной бот — только для уведомлений пользователю (без polling).
 main_bot = make_bot(config.BOT_TOKEN) if config.BOT_TOKEN else None
-dp = Dispatcher(storage=MemoryStorage())
+dp = Dispatcher(storage=DatabaseFSMStorage(get_connection, table="pay_fsm_state"))
 
 
 class Donate(StatesGroup):
@@ -811,14 +811,14 @@ async def vip_expiry_once():
         if not seeded:
             for uid, until in rows:
                 p.execute("INSERT OR IGNORE INTO vip_notified (user_id, until) VALUES (?, ?)", (uid, until))
-            p.execute("INSERT OR REPLACE INTO pay_meta (k, v) VALUES ('vip_seeded', '1')")
+            p.execute("INSERT INTO pay_meta (k, v) VALUES ('vip_seeded', '1') ON CONFLICT(k) DO UPDATE SET v = excluded.v")
             return
     for uid, until in rows:
         with paydb.pay_conn() as p:
             done = p.execute("SELECT until FROM vip_notified WHERE user_id = ?", (uid,)).fetchone()
             if done and done[0] == until:
                 continue
-            p.execute("INSERT OR REPLACE INTO vip_notified (user_id, until) VALUES (?, ?)", (uid, until))
+            p.execute("INSERT INTO vip_notified (user_id, until) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET until = excluded.until, at = CURRENT_TIMESTAMP", (uid, until))
         if not vip_info(uid)["active"]:          # VIP активен по другой причине — не пишем
             await tell_user(uid, tx(uid, "vip_expired"))
 

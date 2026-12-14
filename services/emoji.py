@@ -90,7 +90,7 @@ async def refresh(bot):
     if found:
         with conn_ctx() as c:
             c.execute("DELETE FROM emoji_cache")
-            c.executemany("INSERT OR REPLACE INTO emoji_cache (ch, custom_id, set_name) VALUES (?,?,?)",
+            c.executemany("INSERT INTO emoji_cache (ch, custom_id, set_name) VALUES (?,?,?) ON CONFLICT(ch) DO UPDATE SET custom_id = excluded.custom_id, set_name = excluded.set_name",
                           [(k, v[0], v[1]) for k, v in found.items()])
     load_from_db()
     LOADED["sets"], LOADED["error"] = per_set, "; ".join(errors)
@@ -101,7 +101,7 @@ def set_override(ch, custom_id):
     _db_init()
     with conn_ctx() as c:
         if custom_id:
-            c.execute("INSERT OR REPLACE INTO emoji_overrides (ch, custom_id) VALUES (?,?)",
+            c.execute("INSERT INTO emoji_overrides (ch, custom_id) VALUES (?,?) ON CONFLICT(ch) DO UPDATE SET custom_id = excluded.custom_id",
                       (norm(ch), custom_id))
         else:
             c.execute("DELETE FROM emoji_overrides WHERE ch = ?", (norm(ch),))

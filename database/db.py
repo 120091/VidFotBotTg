@@ -15,12 +15,16 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
+from database.pg_compat import connect as connect_db, is_remote, table_columns as db_table_columns
+
 from config import (
     ADMIN_IDS,
     BACKUP_DIR,
     DB_NAME,
+    NEXORA_DATABASE_URL,
     LEGACY_TASKS,
     PAY_DB_NAME,
+    PAY_DATABASE_URL,
     PHOTO_PRICE,
     PHOTO_REWARD,
     REFERRAL_BONUS,
@@ -81,10 +85,10 @@ class InsufficientFunds(ValueError):
 
 
 def get_connection():
-    conn = sqlite3.connect(str(DB_NAME), timeout=30, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout = 30000")
-    conn.execute("PRAGMA synchronous = NORMAL")
+    conn = connect_db(DB_NAME, url=NEXORA_DATABASE_URL, schema="nexora")
+    if not is_remote(NEXORA_DATABASE_URL):
+        conn.execute("PRAGMA busy_timeout = 30000")
+        conn.execute("PRAGMA synchronous = NORMAL")
     return conn
 
 
@@ -119,7 +123,7 @@ def tx():
 
 
 def table_columns(conn, table):
-    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+    return db_table_columns(conn, table)
 
 
 def _add_col(conn, table, col, ddl):
@@ -324,7 +328,9 @@ def _backup_one(src, dst):
 
 
 def backup_all(label="manual"):
-    """Копирует обе базы в папку backups/. Возвращает список файлов."""
+    """Копирует локальные SQLite-базы. У облачной БД резервирование на стороне провайдера."""
+    if is_remote(NEXORA_DATABASE_URL) or is_remote(PAY_DATABASE_URL):
+        raise RuntimeError("Облачная PostgreSQL-база: настройте её резервирование в панели провайдера")
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     stamp = utcnow().strftime("%Y%m%d_%H%M%S")
     out = []
@@ -364,13 +370,15 @@ def _schema_version(conn):
         return 0
 
 
-def init_db():
-    """Создаёт и безопасно обновляет схему. Можно вызывать сколько угодно раз."""
-    DB_NAME.parent.mkdir(parents=True, exist_ok=True)
-    existed = DB_NAME.exists() and DB_NAME.stat().st_size > 0
+def _init_db_unlocked():
+    """Создаёт и безопасно обновляет схему. Вызывается под advisory lock на PostgreSQL."""
+    if not is_remote(NEXORA_DATABASE_URL):
+        DB_NAME.parent.mkdir(parents=True, exist_ok=True)
+    existed = (not is_remote(NEXORA_DATABASE_URL) and DB_NAME.exists() and DB_NAME.stat().st_size > 0)
 
     with conn_ctx() as conn:
-        conn.execute("PRAGMA journal_mode = WAL")
+        if not is_remote(NEXORA_DATABASE_URL):
+            conn.execute("PRAGMA journal_mode = WAL")
         version = _schema_version(conn)
 
     if existed and version < SCHEMA_VERSION:
@@ -398,6 +406,22 @@ def init_db():
     from database.economy_ext import ensure_schema as _ext_schema
     _ext_schema()
     print(f"Nexora DB initialized: {DB_NAME}")
+
+
+def init_db():
+    """Initialize/migrate once safely even if Vercel starts several cold instances."""
+    if not is_remote(NEXORA_DATABASE_URL):
+        return _init_db_unlocked()
+    lock_id = 614329806142
+    lock_conn = get_connection()
+    try:
+        lock_conn.execute("SELECT pg_advisory_lock(?)", (lock_id,))
+        try:
+            return _init_db_unlocked()
+        finally:
+            lock_conn.execute("SELECT pg_advisory_unlock(?)", (lock_id,))
+    finally:
+        lock_conn.close()
 
 
 def load_extra_admins():
@@ -471,7 +495,7 @@ def _migrate(conn):
     ):
         _add_col(conn, "users", col, ddl)
     c("UPDATE users SET menu_ver='0' WHERE menu_ver IS NULL")
-    c("CREATE INDEX IF NOT EXISTS idx_users_username ON users(username COLLATE NOCASE)")
+    c("CREATE INDEX IF NOT EXISTS idx_users_username ON users(LOWER(username))")
 
     # ---------- контент ----------
     c("""CREATE TABLE IF NOT EXISTS content (
@@ -707,8 +731,11 @@ def _migrate(conn):
                 SELECT COALESCE(MAX(task_id), 0) AS m FROM task_completions
                 UNION ALL SELECT COALESCE(MAX(task_id), 0) FROM task_invites
                 UNION ALL SELECT COALESCE(MAX(task_id), 0) FROM dynamic_tasks)""").fetchone()["m"] or 0
-        if conn.execute("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'dynamic_tasks'",
-                        (int(top),)).rowcount == 0:
+        if is_remote(NEXORA_DATABASE_URL):
+            conn.execute("SELECT setval(pg_get_serial_sequence('dynamic_tasks', 'task_id'), GREATEST(1, ?), true)",
+                         (int(top),))
+        elif conn.execute("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'dynamic_tasks'",
+                          (int(top),)).rowcount == 0:
             c("INSERT INTO sqlite_sequence (name, seq) VALUES ('dynamic_tasks', ?)", (int(top),))
         # Старая версия писала в эту таблицу перепутанные значения: чистим только их.
         c("DELETE FROM task_join_requests WHERE chat_id > 0")
@@ -763,7 +790,7 @@ def _migrate(conn):
                 c("INSERT INTO nc_packages (nc, stars, sort_order) VALUES (?, ?, ?)",
                   (nc, stars, i))
 
-    c("""INSERT OR REPLACE INTO schema_info (key, value) VALUES ('schema_version', ?)""",
+    c("""INSERT INTO schema_info (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
       (str(SCHEMA_VERSION),))
 
 
@@ -860,7 +887,7 @@ def find_user(query):
             row = conn.execute("SELECT * FROM users WHERE user_id = ?", (int(q),)).fetchone()
         else:
             row = conn.execute(
-                "SELECT * FROM users WHERE username = ? COLLATE NOCASE",
+                "SELECT * FROM users WHERE LOWER(username) = LOWER(?)",
                 (q.lstrip("@"),)).fetchone()
         return dict(row) if row else None
 
@@ -914,7 +941,12 @@ def ledger_apply(conn, user_id, amount, reason, kind, ref=None, admin_id=None):
         if conn.execute("SELECT 1 FROM economy_transactions WHERE kind = ? AND ref = ?",
                         (kind, ref)).fetchone():
             return None
-    row = conn.execute("SELECT coins FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    balance_sql = "SELECT coins FROM users WHERE user_id = ?"
+    if is_remote(NEXORA_DATABASE_URL):
+        # SQLite BEGIN IMMEDIATE serializes writers; PostgreSQL needs a row lock
+        # to prevent concurrent credits/debits from overwriting each other.
+        balance_sql += " FOR UPDATE"
+    row = conn.execute(balance_sql, (user_id,)).fetchone()
     if not row:
         raise ValueError(f"Пользователь {user_id} не найден")
     new_balance = int(row["coins"] or 0) + amount
