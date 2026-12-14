@@ -1,0 +1,47 @@
+services:
+  nexora:
+    build: .
+    container_name: nexora-main
+    command: ["python", "bot.py"]
+    env_file:
+      - .env
+    environment:
+      NEXORA_DB: /app/data/nexora.db
+      NEXORA_PAY_DB: /app/data/nexora_pay.db
+      NEXORA_BACKUP_DIR: /app/data/backups
+    volumes:
+      - nexora_data:/app/data
+    restart: unless-stopped
+    init: true
+
+  nexora-pay:
+    build: .
+    container_name: nexora-pay
+    command: ["python", "pay_bot.py"]
+    env_file:
+      - .env
+    environment:
+      NEXORA_DB: /app/data/nexora.db
+      NEXORA_PAY_DB: /app/data/nexora_pay.db
+      NEXORA_BACKUP_DIR: /app/data/backups
+    volumes:
+      - nexora_data:/app/data
+    restart: unless-stopped
+    init: true
+
+  nexora-ai:
+    build: .
+    container_name: nexora-ai
+    command: ["python", "ai_bot/bot.py"]
+    env_file:
+      - .env
+    environment:
+      AI_DB: /app/data/ai_bot.db
+    volumes:
+      - nexora_data:/app/data
+    restart: unless-stopped
+    init: true
+    profiles: ["ai"]
+
+volumes:
+  nexora_data:
