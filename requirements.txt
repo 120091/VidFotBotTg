@@ -1,0 +1,4 @@
+aiogram>=3.27,<3.33
+python-dotenv>=1.0
+aiohttp-socks>=0.9
+Pillow>=10.0
