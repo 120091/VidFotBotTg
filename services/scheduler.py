@@ -129,6 +129,18 @@ async def autobackup():
                   (db.now_str(),))
 
 
+async def run_serverless_once():
+    """Run one bounded-ish scheduler pass; suitable for an authenticated cron call."""
+    await check_instances()
+    await award_top_vip()
+    await modsync_tick()
+    await games_tick()
+    refund_stale_views(10)
+    await partner_income_tick()
+    from services import autopost as _ap
+    await _ap.daily_summary()
+
+
 async def run_scheduler():
     tick = 0
     while True:

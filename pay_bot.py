@@ -788,7 +788,7 @@ async def crypto_paid(row):
 
 
 async def crypto_loop():
-    """Опрашивает счета в USDT каждые 20 секунд (вебхук не нужен)."""
+    """Опрашивает счета в USDT каждые 20 секунд (для polling-режима)."""
     while True:
         try:
             await crypto_pay.poll_once(crypto_paid)
@@ -836,30 +836,56 @@ def esc_(v):
     return str(v).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-async def app_delivery_loop():
-    """Отправляет подписанные webhook'и приложениям; при ошибке повторяет (до 30 раз)."""
+async def app_delivery_once(limit=5):
+    """Доставляет ограниченную пачку событий приложений (без фонового цикла)."""
     import aiohttp
+    delivered = 0
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as ses:
+        for ev in pay_apps.pending_events(limit=limit):
+            app = pay_apps.get_app(ev["app_key"])
+            if not app or not app["webhook_url"]:
+                continue
+            body = ev["body"].encode()
+            try:
+                async with ses.post(app["webhook_url"], data=body, headers={
+                        "Content-Type": "application/json",
+                        "X-Nexora-Signature": pay_apps.sign(app["secret"], body)}) as response:
+                    ok = 200 <= response.status < 300
+                    pay_apps.mark_event(ev["id"], ok, "" if ok else f"HTTP {response.status}")
+                    delivered += int(ok)
+            except Exception as error:
+                pay_apps.mark_event(ev["id"], False, f"{type(error).__name__}")
+    return delivered
+
+
+async def app_delivery_loop():
+    """Polling-режим: регулярно доставляет ожидающие webhook-события приложений."""
     while True:
         try:
-            for ev in pay_apps.pending_events():
-                app = pay_apps.get_app(ev["app_key"])
-                if not app or not app["webhook_url"]:
-                    continue                       # webhook ещё не задан — событие ждёт
-                body = ev["body"].encode()
-                try:
-                    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as ses:
-                        async with ses.post(app["webhook_url"], data=body, headers={
-                                "Content-Type": "application/json",
-                                "X-Nexora-Signature": pay_apps.sign(app["secret"], body)}) as r:
-                            ok = 200 <= r.status < 300
-                            pay_apps.mark_event(ev["id"], ok, "" if ok else f"HTTP {r.status}")
-                except Exception as e:
-                    pay_apps.mark_event(ev["id"], False, f"{type(e).__name__}")
+            await app_delivery_once()
         except asyncio.CancelledError:
             raise
         except Exception:
             traceback.print_exc()
         await asyncio.sleep(20)
+
+
+async def maintenance_once():
+    """Один проход служебных задач Pay для cron/serverless окружения."""
+    results = {}
+    jobs = (
+        ("crypto_paid", lambda: crypto_pay.poll_once(crypto_paid)),
+        ("vip_expiry", vip_expiry_once),
+        ("payment_replay", lambda: replay_once(limit=5)),
+        ("app_delivery", lambda: app_delivery_once(limit=2)),
+    )
+    for name, operation in jobs:
+        try:
+            results[name] = await operation()
+        except Exception as error:
+            results[name] = f"error:{type(error).__name__}"
+            print(f"[NEXORA Pay] maintenance {name} failed: {type(error).__name__}")
+    return results
 
 
 @dp.message(Command("apps"), F.from_user.id.in_(config.OWNER_IDS))
@@ -967,13 +993,21 @@ async def appswitch_cmd(message: Message):
     await message.answer("✅ Готово.")
 
 
+async def replay_once(limit=20):
+    """Повторяет ограниченное число платежей, полученных, но не выданных."""
+    recovered = 0
+    for payment in paydb.unfulfilled()[:max(1, int(limit))]:
+        if await deliver(payment) is not None:
+            await tell_user(payment["user_id"], "✅ NEXORA Pay: покупка выдана / purchase delivered.")
+            recovered += 1
+    return recovered
+
+
 async def replay_loop():
-    """Докручивает платежи, оплаченные, но не выданные (сбой, перезапуск)."""
+    """Polling-режим: докручивает платежи после сбоев каждые пять минут."""
     while True:
         try:
-            for p in paydb.unfulfilled():
-                if await deliver(p) is not None:
-                    await tell_user(p["user_id"], "✅ NEXORA Pay: покупка выдана / purchase delivered.")
+            await replay_once()
         except asyncio.CancelledError:
             raise
         except Exception:
