@@ -1,0 +1,16 @@
+.git
+.venv
+venv
+__pycache__
+*.py[cod]
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+*.bak
+*.log
+backups/
+data/
+tests/_tmp*/
+google_drive/
