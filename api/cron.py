@@ -161,7 +161,19 @@ async def _run_job(job: str, mode: str = "set"):
 
     if job == "db":
         _STAGE["name"] = "database"
-        return {"tables": _table_count()}
+        from database.db import conn_ctx
+
+        with conn_ctx() as conn:
+            schema_row = conn.execute("SELECT current_schema() AS s").fetchone()
+            schema = schema_row["s"] if schema_row is not None else None
+            names = [
+                row["table_name"]
+                for row in conn.execute(
+                    "SELECT table_name FROM information_schema.tables "
+                    "WHERE table_schema = current_schema() ORDER BY table_name"
+                ).fetchall()
+            ]
+        return {"schema": schema, "tables": len(names), "table_names": names}
 
     if job == "init":
         await _runtime_ready()
