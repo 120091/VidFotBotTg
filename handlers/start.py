@@ -63,11 +63,11 @@ async def send_home(message, u, lang, admin):
     from database.db import get_balance, vip_info
     from services import theme
     if not theme.modern():
-        _set_panel(getattr(message.bot, "id", 0), u.id, False)
+        _set_panel(_cur_bot_id(), u.id, False)
         await message.answer(t(lang, "welcome_admin" if admin else "welcome_back"),
                              reply_markup=main_keyboard(lang, admin))
         return
-    _set_panel(getattr(message.bot, "id", 0), u.id, False)
+    _set_panel(_cur_bot_id(), u.id, False)
     await message.answer("⚡ " + t(lang, "menu_quick"), reply_markup=main_keyboard(lang, admin))
     from handlers.common import role_badge
     text = theme.home_card(lang, (u.first_name or "—")[:30].replace("<", "‹"), get_balance(u.id),
@@ -96,6 +96,12 @@ async def _show_panel(target, lang, admin, edit=False):
         except Exception:
             pass
     await target.answer(text, reply_markup=main_keyboard(lang, admin))
+
+
+def _cur_bot_id():
+    """id бота, который обрабатывает апдейт (основной или зеркало)."""
+    from services import botpool
+    return int(botpool.CURRENT_BOT.get() or 0)
 
 
 def _panel_hidden(bot_id, user_id):

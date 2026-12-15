@@ -308,6 +308,39 @@ async def _run_job(job: str, mode: str = "set"):
                         "status": row["status"], "result": result})
         return {"mirrors": out}
 
+    if job == "uitest":
+        # Проверка переключателя панели: дважды /menu от имени владельца (спрятать → показать).
+        await _runtime_ready()
+        _STAGE["name"] = "panel toggle"
+        from api.telegram import _dispatch
+        from config import ADMIN_IDS
+        from loader import bot as primary_bot
+
+        if not ADMIN_IDS:
+            return {"error": "ADMIN_IDS is empty"}
+        chat_id = sorted(ADMIN_IDS)[0]
+        out = []
+        for run in (1, 2):
+            update = {
+                "update_id": 920000000 + random.randint(1, 10 ** 6),
+                "message": {
+                    "message_id": 1, "date": int(time.time()),
+                    "chat": {"id": chat_id, "type": "private"},
+                    "from": {"id": chat_id, "is_bot": False, "first_name": "Owner",
+                             "language_code": "ru"},
+                    "text": "/menu",
+                    "entities": [{"type": "bot_command", "offset": 0, "length": 5}],
+                },
+            }
+            try:
+                result = await _dispatch(str(primary_bot.id), update)
+            except Exception as exc:
+                result = f"{type(exc).__name__}: {exc}"
+            from handlers.start import _panel_hidden
+            out.append({"run": run, "result": result,
+                        "hidden_after": _panel_hidden(primary_bot.id, chat_id)})
+        return {"owner": chat_id, "runs": out}
+
     if job == "shop":
         # Проверка магазина без побочных эффектов: тарифы VIP, панель меню,
         # расчёт своей суммы NC и разбор payload новой покупки.
