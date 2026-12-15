@@ -70,6 +70,29 @@ def _env_report():
     return {name: bool((os.getenv(name) or "").strip()) for name in REQUIRED_ENV}
 
 
+def _schema_report():
+    """Schema actually in use plus per-schema table counts."""
+    from database.db import conn_ctx
+
+    with conn_ctx() as conn:
+        row = conn.execute("SELECT current_schema() AS s").fetchone()
+        current = row["s"] if row is not None else None
+        rows = conn.execute(
+            "SELECT table_schema, count(*) AS n FROM information_schema.tables "
+            "WHERE table_schema NOT IN ('pg_catalog', 'information_schema') "
+            "GROUP BY 1 ORDER BY 1"
+        ).fetchall()
+        per = {r["table_schema"]: int(r["n"]) for r in rows}
+        names = [
+            r["table_name"]
+            for r in conn.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = current_schema() ORDER BY table_name"
+            ).fetchall()
+        ]
+    return {"current_schema": current, "per_schema": per, "tables": names}
+
+
 def _table_count():
     """Number of tables in the application database."""
     from database.db import conn_ctx
@@ -161,19 +184,16 @@ async def _run_job(job: str, mode: str = "set"):
 
     if job == "db":
         _STAGE["name"] = "database"
-        from database.db import conn_ctx
+        report = _schema_report()
+        report["users"] = _user_count()
+        return report
 
-        with conn_ctx() as conn:
-            schema_row = conn.execute("SELECT current_schema() AS s").fetchone()
-            schema = schema_row["s"] if schema_row is not None else None
-            names = [
-                row["table_name"]
-                for row in conn.execute(
-                    "SELECT table_name FROM information_schema.tables "
-                    "WHERE table_schema = current_schema() ORDER BY table_name"
-                ).fetchall()
-            ]
-        return {"schema": schema, "tables": len(names), "table_names": names}
+    if job == "db_after_runtime":
+        await _runtime_ready()
+        _STAGE["name"] = "database after runtime"
+        report = _schema_report()
+        report["users"] = _user_count()
+        return report
 
     if job == "init":
         await _runtime_ready()
@@ -195,7 +215,7 @@ async def _run_job(job: str, mode: str = "set"):
         import pay_bot
 
         return {
-            "tables": _table_count(),
+            "schema": _schema_report(),
             "users": _user_count(),
             "main_bot": await _bot_identity(primary_bot),
             "pay_bot": await _bot_identity(pay_bot.bot),
