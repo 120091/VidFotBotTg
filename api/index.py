@@ -18,7 +18,9 @@ class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path.rstrip("/")
         query = parse_qs(urlparse(self.path).query)
-        if path.endswith("/cron") or "job" in query:
+        # Vercel Cron calls the cron path and marks the request with this header;
+        # the path itself arrives rewritten, so the marker is the reliable signal.
+        if self.headers.get("x-vercel-cron") or path.endswith("/cron") or "job" in query:
             return CronHandler.do_GET(self)
         return TelegramHandler.do_GET(self)
 
