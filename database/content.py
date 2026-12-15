@@ -125,13 +125,14 @@ def finish_upload_drafts(user_id):
 
 def add_group_content(file_id, file_type, owner_id, bot_id=None, file_unique_id=None,
                       meta=None, storage_chat_id=None, storage_message_id=None,
-                      moderated_by=None):
+                      moderated_by=None, status="approved"):
     """Материал, отправленный прямо в группу-архив: сразу принят и уже лежит в хранилище.
 
     Ничего не отправляем заново — ссылка на сообщение в группе и есть хранилище,
     поэтому зеркала могут выдавать файл по file_id этого бота.
     """
     m = meta or {}
+    status = status if status in ("pending", "approved", "rejected", "hidden") else "approved"
     with tx() as conn:
         if file_unique_id and conn.execute(
             "SELECT 1 FROM content WHERE file_unique_id = ? AND status NOT IN ('rejected', 'deleted')",
@@ -149,8 +150,9 @@ def add_group_content(file_id, file_type, owner_id, bot_id=None, file_unique_id=
                                  file_unique_id, created_at, approved_at, moderated_by,
                                  file_bot_id, file_size, width, height, duration, phash,
                                  dup_note, dup_of, storage_chat_id, storage_message_id)
-            VALUES (?, ?, ?, 'approved', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (str(file_id), str(file_type), int(owner_id), file_unique_id, now_str(), now_str(),
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (str(file_id), str(file_type), int(owner_id) if owner_id else None, status,
+              file_unique_id, now_str(), now_str() if status == "approved" else None,
               int(moderated_by or owner_id) if owner_id else None,
               bot_id or PRIMARY_BOT_ID, m.get("file_size"), m.get("width"), m.get("height"),
               m.get("duration"), m.get("phash"),
@@ -207,6 +209,25 @@ def count_content(status=None):
                 "SELECT COUNT(*) AS n FROM content WHERE status = ?", (status,)
             ).fetchone()["n"]
         return conn.execute("SELECT COUNT(*) AS n FROM content").fetchone()["n"]
+
+
+def content_counts():
+    """Общие счётчики библиотеки (материалы всех ботов лежат в общей базе)."""
+    with conn_ctx() as conn:
+        rows = conn.execute("""
+            SELECT status, file_type, COUNT(*) AS n FROM content
+            WHERE status != 'deleted' GROUP BY status, file_type
+        """).fetchall()
+    out = {"total": 0, "photo": 0, "video": 0,
+           "pending": 0, "approved": 0, "hidden": 0, "rejected": 0}
+    for r in rows:
+        n = int(r["n"] or 0)
+        out["total"] += n
+        if r["file_type"] in ("photo", "video"):
+            out[r["file_type"]] += n
+        if r["status"] in out:
+            out[r["status"]] += n
+    return out
 
 
 def content_without_storage(limit=50):

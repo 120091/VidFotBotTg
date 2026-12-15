@@ -49,6 +49,7 @@ class S(StatesGroup):
     vip_days = State()
     streak_days = State()
     title_text = State()
+    archive_import = State()
     # настройки
     setting = State()
     sticker = State()
