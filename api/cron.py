@@ -277,6 +277,37 @@ async def _run_job(job: str, mode: str = "set"):
                  for r in partners.list_bots()]
         return {"host": mirrors.HOST, "before": before, "sync": result, "after": after}
 
+    if job == "mirrortest":
+        # Живая проверка зеркал: каждому отправляем синтетический /start от имени владельца.
+        # Владелец увидит ответ своего зеркала в Telegram — это и есть доказательство, что оно работает.
+        await _runtime_ready()
+        _STAGE["name"] = "mirror dispatch"
+        from api.telegram import _dispatch
+        from database import partners
+
+        out = []
+        for row in partners.list_bots():
+            bid, owner = int(row["bot_id"]), int(row["owner_id"])
+            update = {
+                "update_id": 910000000 + random.randint(1, 10 ** 6),
+                "message": {
+                    "message_id": 1,
+                    "date": int(time.time()),
+                    "chat": {"id": owner, "type": "private"},
+                    "from": {"id": owner, "is_bot": False, "first_name": "Owner",
+                             "language_code": "ru"},
+                    "text": "/start",
+                    "entities": [{"type": "bot_command", "offset": 0, "length": 6}],
+                },
+            }
+            try:
+                result = await _dispatch(str(bid), update)
+            except Exception as exc:
+                result = f"{type(exc).__name__}: {exc}"
+            out.append({"bot_id": bid, "username": row.get("username"),
+                        "status": row["status"], "result": result})
+        return {"mirrors": out}
+
     if job == "shop":
         # Проверка магазина без побочных эффектов: тарифы VIP, панель меню,
         # расчёт своей суммы NC и разбор payload новой покупки.
