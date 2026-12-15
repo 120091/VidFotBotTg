@@ -246,10 +246,14 @@ class handler(BaseHTTPRequestHandler):
             print(f"[NEXORA cron] job {job!r} failed at stage {_STAGE['name']!r}: "
                   f"{type(exc).__name__}")
             traceback.print_exc(limit=3)
-            return self._send(200, {
+            payload = {
                 "ok": False,
                 "job": job,
                 "stage": _STAGE["name"],
                 "type": type(exc).__name__,
-            })
+            }
+            missing = getattr(exc, "name", None)
+            if missing:
+                payload["module"] = missing
+            return self._send(200, payload)
         return self._send(200, {"ok": True, "job": job, "result": result})
