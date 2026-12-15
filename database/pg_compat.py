@@ -401,14 +401,15 @@ def connect_postgres(url: str, schema: str) -> Connection:
         if pool is None:
             def configure(raw):
                 raw.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
-                raw.execute(f'SET search_path TO "{schema}"')
 
             pool = ConnectionPool(
                 conninfo=url,
+                # libpq applies the schema at connect time, so the session can
+                # never inherit another pool's search_path.
+                kwargs={"autocommit": True, "options": f"-c search_path={schema},public"},
                 min_size=0,
                 max_size=2,
                 timeout=8,
-                kwargs={"autocommit": True},
                 configure=configure,
                 open=False,
             )
@@ -418,6 +419,15 @@ def connect_postgres(url: str, schema: str) -> Connection:
         raw = pool.getconn(timeout=8)
     except Exception as exc:
         raise sqlite3.OperationalError("PostgreSQL connection pool is unavailable") from exc
+    # Re-assert the schema for every borrow: cheap, and it keeps long-lived
+    # pooled sessions from leaking a different search_path into this call.
+    try:
+        raw.execute(f'SET search_path TO "{schema}", public')
+    except Exception as exc:
+        try:
+            pool.putconn(raw)
+        finally:
+            raise sqlite3.OperationalError("PostgreSQL schema could not be selected") from exc
     return Connection(raw, pool)
 
 
