@@ -1,2 +1,20 @@
+[project]
+name = "nexora-bot"
+version = "1.0.0"
+description = "NEXORA main/Pay Telegram bots on Vercel serverless functions"
+requires-python = ">=3.12"
+dependencies = [
+    "aiogram>=3.27,<3.33",
+    "psycopg[binary,pool]>=3.2,<4",
+    "python-dotenv>=1.0",
+    "aiohttp-socks>=0.9",
+    "Pillow>=10.0",
+]
+
+# Treat this project as a non-package: install only the dependencies above and
+# never try to build the flat-layout source tree as a Python distribution.
+[tool.uv]
+package = false
+
 [tool.vercel]
 entrypoint = "api.index:handler"
