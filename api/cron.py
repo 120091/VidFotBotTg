@@ -72,6 +72,28 @@ def _env_report():
     return {name: bool((os.getenv(name) or "").strip()) for name in REQUIRED_ENV}
 
 
+def _count_rows(table: str):
+    try:
+        from database.db import conn_ctx
+
+        with conn_ctx() as conn:
+            row = conn.execute(f"SELECT count(*) AS n FROM {table}").fetchone()
+        return int(row["n"]) if row is not None else 0
+    except Exception as exc:  # pragma: no cover - diagnostics only
+        return f"unavailable ({type(exc).__name__})"
+
+
+def _pay_texts_probe():
+    """Which Pay screens the crypto choice screen needs are actually translated."""
+    try:
+        import pay_bot
+
+        keys = ("pick_method", "b_stars", "b_crypto", "crypto_bonus", "what_nc", "what_vip", "what_don")
+        return {k: k in pay_bot.TX["ru"] for k in keys}
+    except Exception as exc:  # pragma: no cover - diagnostics only
+        return {"error": type(exc).__name__}
+
+
 def _schema_report():
     """Schema actually in use plus per-schema table counts."""
     from database.db import conn_ctx
@@ -235,6 +257,9 @@ async def _run_job(job: str, mode: str = "set"):
             "bonus_pct": crypto_pay.bonus_pct(),
             "balances": [b.get("currency") for b in balances if b.get("currency")],
             "invoice_roundtrip": "ok",
+            "nc_packages": _count_rows("nc_packages"),
+            "donation_presets": _count_rows("donation_presets"),
+            "pay_texts": _pay_texts_probe(),
         }
 
     if job == "selftest":
