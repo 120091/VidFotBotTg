@@ -341,6 +341,86 @@ async def _run_job(job: str, mode: str = "set"):
                         "hidden_after": _panel_hidden(primary_bot.id, chat_id)})
         return {"owner": chat_id, "runs": out}
 
+    if job == "godprobe":
+        # Диагностика GOD PANEL: собираем экраны с заглушками, ловим падения.
+        await _runtime_ready()
+        _STAGE["name"] = "god panel probe"
+        from types import SimpleNamespace
+        from config import ADMIN_IDS
+
+        if not ADMIN_IDS:
+            return {"error": "ADMIN_IDS is empty"}
+        uid = sorted(ADMIN_IDS)[0]
+
+        class FakeMsg:
+            def __init__(self):
+                self.chat = SimpleNamespace(id=uid, type="private")
+                self.message_id = 1
+
+            async def edit_text(self, text, **kw):
+                return SimpleNamespace(message_id=1)
+
+            async def answer(self, text, **kw):
+                return SimpleNamespace(message_id=2)
+
+            async def answer_document(self, *a, **kw):
+                return SimpleNamespace(message_id=3)
+
+        class FakeCb:
+            def __init__(self, data):
+                self.id = "probe"
+                self.data = data
+                self.message = FakeMsg()
+                self.from_user = SimpleNamespace(id=uid, is_bot=False, first_name="Owner",
+                                                 username="owner", full_name="Owner",
+                                                 language_code="ru")
+
+            async def answer(self, *a, **kw):
+                return True
+
+        class FakeState:
+            async def clear(self):
+                return None
+
+            async def set_state(self, *a, **kw):
+                return None
+
+            async def update_data(self, *a, **kw):
+                return None
+
+            async def get_data(self):
+                return {}
+
+        st = FakeState()
+        out = {}
+        checks = []
+
+        import handlers.admin.tools_admin as TA
+        import handlers.admin.broadcast_admin as BA
+        import handlers.admin.settings as ST
+        checks.append(("health", TA.health_cb, (FakeCb("god_health"),)))
+        checks.append(("broadcast", BA.home, (FakeCb("god_bc"), st)))
+        checks.append(("system", ST.system, (FakeCb("god_sys"), st)))
+        for section in ("gifts", "streak"):
+            checks.append((f"section_{section}",
+                           (lambda sec: (lambda: ST.render_section(sec)))(section), ()))
+        for name, fn, args in checks:
+            try:
+                res = await fn(*args)
+                text = ""
+                if isinstance(res, tuple):
+                    text = str(res[0])[:120]
+                out[name] = {"ok": True, "text": text}
+            except Exception as exc:
+                out[name] = {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+        try:
+            from handlers.admin.home import home_kb
+            markup = home_kb(0)
+            out["home_kb"] = {"ok": True, "buttons": len(markup.inline_keyboard)}
+        except Exception as exc:
+            out["home_kb"] = {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+        return out
+
     if job == "usercard":
         # Админ-карточка пользователя: карточка, кнопки, платежи и крипта — только чтение.
         await _runtime_ready()
