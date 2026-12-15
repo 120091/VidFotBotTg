@@ -76,7 +76,8 @@ def _table_count():
 
     with conn_ctx() as conn:
         row = conn.execute(
-            "SELECT count(*) AS n FROM information_schema.tables WHERE table_schema = 'public'"
+            "SELECT count(*) AS n FROM information_schema.tables "
+            "WHERE table_schema = current_schema()"
         ).fetchone()
     if row is None:
         return 0
@@ -84,6 +85,23 @@ def _table_count():
         return int(row["n"])
     except (TypeError, KeyError, IndexError):
         return int(row[0])
+
+
+def _user_count():
+    """Number of rows in ``users``; grows as soon as the bot handles /start."""
+    try:
+        from database.db import conn_ctx
+
+        with conn_ctx() as conn:
+            row = conn.execute("SELECT count(*) AS n FROM users").fetchone()
+        if row is None:
+            return 0
+        try:
+            return int(row["n"])
+        except (TypeError, KeyError, IndexError):
+            return int(row[0])
+    except Exception as exc:  # pragma: no cover - diagnostics only
+        return f"unavailable ({type(exc).__name__})"
 
 
 async def _bot_identity(bot):
@@ -101,6 +119,8 @@ async def _webhook_info(bot):
         return {"error": type(exc).__name__}
     return {
         "url": info.url or "",
+        "allowed_updates": info.allowed_updates,
+        "max_connections": info.max_connections,
         "pending_update_count": info.pending_update_count,
         "last_error_message": info.last_error_message or "",
         "last_error_date": str(info.last_error_date or ""),
@@ -164,6 +184,7 @@ async def _run_job(job: str, mode: str = "set"):
 
         return {
             "tables": _table_count(),
+            "users": _user_count(),
             "main_bot": await _bot_identity(primary_bot),
             "pay_bot": await _bot_identity(pay_bot.bot),
             "main_webhook": await _webhook_info(primary_bot),
