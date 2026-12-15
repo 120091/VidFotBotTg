@@ -344,8 +344,9 @@ async def _run_job(job: str, mode: str = "set"):
         staff = sorted(ADMIN_IDS)[0] if ADMIN_IDS else 1
         out["role_owner"] = role_badge(staff)
         balance, role = shop_handlers.money(staff, "ru")
-        out["shop_page_owner"] = t_text = __import__("services.i18n", fromlist=["t"]).t(
-            "ru", "shop_page", balance=balance, role=role, vip="—")
+        from services.i18n import t as _t
+        out["shop_page_owner"] = _t("ru", "shop_page", balance=balance, role=role,
+                                    balance_line=(role or f"🪙 Баланс: <b>{balance} NC</b>"), vip="—")
         try:
             out["panel_owner"] = [b.text for row in main_keyboard("ru", True).keyboard for b in row]
         except Exception as exc:

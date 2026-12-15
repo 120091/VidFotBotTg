@@ -11,8 +11,7 @@ RU = {
     "feat_off": "🚧 Извините, эта функция сейчас недоступна.",
     "shop_page": ("🛍 <b>Магазин NEXORA</b>\n"
                   "━━━━━━━━━━━━━━\n"
-                  "{role}"
-                  "🪙 Баланс: <b>{balance} NC</b>\n"
+                  "{balance_line}\n"
                   "💎 VIP: {vip}\n"
                   "━━━━━━━━━━━━━━\n"
                   "<i>Монеты, VIP и поддержка — оплата звёздами через Nexora Pay или криптой прямо здесь.</i>"),
@@ -32,8 +31,7 @@ EN = {
     "feat_off": "🚧 Sorry, this feature is currently unavailable.",
     "shop_page": ("🛍 <b>NEXORA Shop</b>\n"
                   "━━━━━━━━━━━━━━\n"
-                  "{role}"
-                  "🪙 Balance: <b>{balance} NC</b>\n"
+                  "{balance_line}\n"
                   "💎 VIP: {vip}\n"
                   "━━━━━━━━━━━━━━\n"
                   "<i>Coins, VIP and support — pay with Stars via Nexora Pay or with crypto right here.</i>"),

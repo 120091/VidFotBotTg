@@ -72,6 +72,7 @@ def shop_view(uid, lang):
     info = vip_info(uid)
     vip = vip_status_text(lang, info)
     balance, role = money(uid, lang)
+    balance_line = role or f"🪙 Баланс: <b>{balance} NC</b>"
     rows = []
     if get_setting("purchases_enabled"):
         rows.append([(t(lang, "btn_shop_nc"), "shop_nc")])
@@ -79,7 +80,7 @@ def shop_view(uid, lang):
     from services.features import is_on
     if is_on("donate"):      # «Поддержать проект» теперь живёт в магазине, а не на нижней панели
         rows.append([(t(lang, "btn_shop_donate"), pay_link("donate"))])
-    return t(lang, "shop_page", balance=balance, vip=vip, role=role), kb(rows)
+    return t(lang, "shop_page", balance=balance, balance_line=balance_line, vip=vip, role=role), kb(rows)
 
 
 @router.message(menu_btn("btn_shop"))
