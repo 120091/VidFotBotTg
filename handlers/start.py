@@ -194,13 +194,6 @@ async def choose_lang(callback: CallbackQuery, state: FSMContext):
         await callback.message.answer(t(code, "menu"), reply_markup=main_keyboard(code, admin))
 
 
-@router.message(Command("menu"))
-async def menu_cmd(message: Message, lang: str, state: FSMContext):
-    await state.clear()
-    await message.answer(t(lang, "menu"),
-                         reply_markup=main_keyboard(lang, is_admin(message.from_user.id)))
-
-
 @router.callback_query(F.data == "menu")
 async def menu_cb(callback: CallbackQuery, lang: str, state: FSMContext):
     await state.clear()
