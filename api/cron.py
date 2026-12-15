@@ -26,7 +26,9 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import random
 import sys
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -207,6 +209,38 @@ async def _run_job(job: str, mode: str = "set"):
             "main_bot": await _bot_identity(primary_bot),
             "pay_bot": await _bot_identity(pay_bot.bot),
         }
+
+    if job == "selftest":
+        # Feed a synthetic /start through the real dispatcher for the first
+        # owner id: exercises secret check, FSM storage, handlers and DB writes,
+        # and the bot answers the owner in Telegram.
+        await _runtime_ready()
+        _STAGE["name"] = "selftest dispatch"
+        from config import ADMIN_IDS
+        from loader import bot as primary_bot
+        from api.telegram import _dispatch
+
+        if not ADMIN_IDS:
+            return {"error": "ADMIN_IDS is empty"}
+        chat_id = sorted(ADMIN_IDS)[0]
+        update = {
+            "update_id": 900000000 + random.randint(1, 10 ** 6),
+            "message": {
+                "message_id": 1,
+                "date": int(time.time()),
+                "chat": {"id": chat_id, "type": "private"},
+                "from": {
+                    "id": chat_id,
+                    "is_bot": False,
+                    "first_name": "Owner",
+                    "language_code": "ru",
+                },
+                "text": "/start",
+                "entities": [{"type": "bot_command", "offset": 0, "length": 6}],
+            },
+        }
+        dispatched = await _dispatch(str(primary_bot.id), update)
+        return {"dispatched": dispatched, "users": _user_count()}
 
     if job == "status":
         await _runtime_ready()
