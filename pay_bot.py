@@ -253,14 +253,22 @@ async def start(message: Message, state: FSMContext):
         from database.donations import get_preset, list_presets
         preset_ok = any(p["stars"] == stars for p in list_presets(active_only=True))
         if lo <= stars <= hi and preset_ok:
-            await send_donate_invoice(message.chat.id, uid, stars)
+            if crypto_pay.enabled():
+                await send_picker(message, uid, tx(uid, "what_don"), stars,
+                                  f"dns_{stars}", f"dnc_{stars}")
+            else:
+                await send_donate_invoice(message.chat.id, uid, stars)
             return
         await message.answer(tx(uid, "don_bad", min=lo, max=hi))
         return
     if payload.startswith("pkg_") and payload[4:].isdigit():
         pkg = shop.get_package(int(payload[4:]))
         if pkg and pkg["active"]:
-            await send_nc_invoice(message.chat.id, uid, pkg)
+            if crypto_pay.enabled():
+                await send_picker(message, uid, tx(uid, "what_nc", nc=pkg["nc"]), pkg["stars"],
+                                  f"bs_{pkg['id']}", f"cr_{pkg['id']}", bonus_nc_line=pkg["nc"])
+            else:
+                await send_nc_invoice(message.chat.id, uid, pkg)
             return
         await message.answer(tx(uid, "bad_item"))
     elif payload.startswith("app_"):
@@ -275,7 +283,13 @@ async def start(message: Message, state: FSMContext):
             return
         await message.answer(tx(uid, "bad_item"))
     elif payload == "vip":
-        await send_vip_invoice(message.chat.id, uid)
+        from services import plans as _plans
+        plan = _plans.by_days(int(get_setting("vip_days") or 30)) or _plans.by_days(30)
+        if crypto_pay.enabled() and plan:
+            await send_picker(message, uid, tx(uid, "what_vip", days=plan["days"]), plan["stars"],
+                              f"bsv_{plan['days']}", f"crv_{plan['days']}")
+        else:
+            await send_vip_invoice(message.chat.id, uid, plan)
         return
     elif payload == "donate":
         await show_donate(message, uid)
@@ -412,10 +426,17 @@ async def buy_vip_crypto(callback: CallbackQuery):
 @dp.callback_query(F.data == "buy_vip")
 async def buy_vip(callback: CallbackQuery):
     await callback.answer()
+    uid = callback.from_user.id
     if not purchases_on():
-        await callback.message.answer(tx(callback.from_user.id, "off"))
+        await callback.message.answer(tx(uid, "off"))
         return
-    await send_vip_invoice(callback.message.chat.id, callback.from_user.id)
+    from services import plans as _plans
+    plan = _plans.by_days(int(get_setting("vip_days") or 30)) or _plans.by_days(30)
+    if crypto_pay.enabled() and plan:
+        await send_picker(callback.message, uid, tx(uid, "what_vip", days=plan["days"]),
+                          plan["stars"], f"bsv_{plan['days']}", f"crv_{plan['days']}")
+        return
+    await send_vip_invoice(callback.message.chat.id, uid, plan)
 
 
 @dp.callback_query(F.data == "m_don")
@@ -1081,6 +1102,7 @@ async def main():
                 raise
             await asyncio.sleep(5)
     crypto_pay.ensure_schema()
+    crypto_pay.autoconfigure()
     task = asyncio.create_task(replay_loop())
     task2 = asyncio.create_task(app_delivery_loop())
     task3 = asyncio.create_task(crypto_loop())

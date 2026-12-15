@@ -210,6 +210,33 @@ async def _run_job(job: str, mode: str = "set"):
             "pay_bot": await _bot_identity(pay_bot.bot),
         }
 
+    if job == "crypto":
+        # Live check of the Crypto Pay app: identity, balances, and a throwaway
+        # invoice that is created and deleted immediately.
+        await _runtime_ready()
+        _STAGE["name"] = "crypto pay"
+        from services import crypto_pay
+
+        me = await crypto_pay.call("getMe")
+        balances = await crypto_pay.call("getBalance") or []
+        invoice = await crypto_pay.call(
+            "createInvoice",
+            asset=crypto_pay.asset(),
+            amount="1",
+            description="NEXORA connectivity test",
+            expires_in=60,
+        )
+        await crypto_pay.call("deleteInvoice", invoice_id=invoice["invoice_id"])
+        return {
+            "enabled": crypto_pay.enabled(),
+            "asset": crypto_pay.asset(),
+            "app": (me or {}).get("name"),
+            "usd_per_star": crypto_pay.usd_per_star(),
+            "bonus_pct": crypto_pay.bonus_pct(),
+            "balances": [b.get("currency") for b in balances if b.get("currency")],
+            "invoice_roundtrip": "ok",
+        }
+
     if job == "selftest":
         # Feed a synthetic /start through the real dispatcher for the first
         # owner id: exercises secret check, FSM storage, handlers and DB writes,

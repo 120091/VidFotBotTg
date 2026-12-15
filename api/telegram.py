@@ -130,6 +130,10 @@ async def _pay_runtime():
         paydb.init_pay_db()
         pay_apps.ensure_schema()
         crypto_pay.ensure_schema()
+        try:
+            crypto_pay.autoconfigure()
+        except Exception as exc:
+            print(f"[NEXORA webhook] crypto autoconfigure failed: {type(exc).__name__}")
         _PAY_READY = True
 
 

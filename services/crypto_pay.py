@@ -27,6 +27,33 @@ def enabled():
     return bool(config.CRYPTO_PAY_TOKEN) and bool(int(get_setting("crypto_enabled") or 0))
 
 
+AUTO_FLAG = "crypto_autoenabled"
+
+
+def autoconfigure():
+    """Первый запуск с настроенным токеном сразу включает крипту в Pay.
+
+    Значение ``crypto_enabled`` потом меняется только из GOD PANEL: маркер
+    пишется один раз, поэтому решение админа не перетирается при рестарте.
+    """
+    if not config.CRYPTO_PAY_TOKEN:
+        return False
+    from database.db import conn_ctx, set_setting
+
+    with conn_ctx() as conn:
+        row = conn.execute("SELECT value FROM schema_info WHERE key = ?", (AUTO_FLAG,)).fetchone()
+    if row is not None:
+        return False
+    set_setting("crypto_enabled", 1)
+    with conn_ctx() as conn:
+        conn.execute(
+            "INSERT INTO schema_info (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (AUTO_FLAG, "1"),
+        )
+    return True
+
+
 def usd_per_star():
     """Сколько USD стоит 1 ⭐ в расчётах для крипты. Меняется в админке."""
     try:
