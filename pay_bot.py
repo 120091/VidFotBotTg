@@ -11,7 +11,7 @@
 import asyncio
 import traceback
 
-from aiogram import Bot, Dispatcher, F
+from aiogram import Bot, Dispatcher, F, BaseMiddleware
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
@@ -42,6 +42,26 @@ bot = make_bot(config.PAY_BOT_TOKEN)
 # Основной бот — только для уведомлений пользователю (без polling).
 main_bot = make_bot(config.BOT_TOKEN) if config.BOT_TOKEN else None
 dp = Dispatcher(storage=DatabaseFSMStorage(get_connection, table="pay_fsm_state"))
+
+
+class SleepModeMiddleware(BaseMiddleware):
+    """В режиме сна не отвечает обычным пользователям; события уже оплаченных счетов пропускает."""
+    async def __call__(self, handler, event, data):
+        user = data.get("event_from_user")
+        is_paid = isinstance(event, Message) and bool(event.successful_payment)
+        if (user and user.id not in config.ADMIN_IDS and user.id not in config.OWNER_IDS
+                and not is_paid and int(get_setting("bot_sleep") or 0)):
+            if isinstance(event, CallbackQuery):
+                try:
+                    await event.answer()
+                except Exception:
+                    pass
+            return
+        return await handler(event, data)
+
+
+dp.message.outer_middleware(SleepModeMiddleware())
+dp.callback_query.outer_middleware(SleepModeMiddleware())
 
 
 class Donate(StatesGroup):
@@ -691,6 +711,10 @@ def validate_item(parsed, total):
 
 @dp.pre_checkout_query()
 async def pre_checkout(q: PreCheckoutQuery):
+    if (int(get_setting("bot_sleep") or 0)
+            and q.from_user.id not in config.ADMIN_IDS and q.from_user.id not in config.OWNER_IDS):
+        await q.answer(ok=False, error_message="NEXORA временно приостановлен.")
+        return
     ok = q.currency == "XTR" and validate_item(parse_payload(q.invoice_payload), q.total_amount)
     if ok:
         await q.answer(ok=True)

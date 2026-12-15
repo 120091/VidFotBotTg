@@ -4,9 +4,11 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from database.content import count_content, count_reported
+from database.db import get_setting, set_setting
+from config import OWNER_IDS
 from database.social import list_mirror_submissions, ticket_counts
 from database.tasks import count_submissions
-from handlers.admin.base import new_router
+from handlers.admin.base import audit, new_router
 from handlers.common import kb, menu_btn, safe_edit
 
 router = new_router()
@@ -57,7 +59,7 @@ def home_kb(page=0):
     page = max(0, min(page, len(PAGES) - 1))
     n = len(PAGES)
     nav = [("◀️", f"god_home_{(page - 1) % n}", "primary"),
-           (f"{page + 1}/{n} · {PAGES[page]}", f"god_home_{page}", "success"),
+           (f"{page + 1}/{n}", "god_sleep_toggle", "success"),
            ("▶️", f"god_home_{(page + 1) % n}", "primary")]
     return kb(_PAGE_ROWS[page] + [nav])
 
@@ -88,6 +90,20 @@ async def admin_cmd(message: Message, state: FSMContext):
 @router.message(menu_btn("btn_admin"), F.chat.type == "private")
 async def admin_btn(message: Message, state: FSMContext):
     await admin_cmd(message, state)
+
+
+@router.callback_query(F.data == "god_sleep_toggle")
+async def sleep_toggle(callback: CallbackQuery, state: FSMContext):
+    if callback.from_user.id not in OWNER_IDS:
+        await callback.answer("⛔", show_alert=True)
+        return
+    await state.clear()
+    sleeping = not bool(int(get_setting("bot_sleep") or 0))
+    set_setting("bot_sleep", 1 if sleeping else 0)
+    audit(callback, "bot_sleep", details="sleep" if sleeping else "awake")
+    await callback.answer("😴 Боты уснули: основной, зеркала и Nexora Pay." if sleeping
+                          else "☀️ Боты проснулись: основной, зеркала и Nexora Pay.")
+    await safe_edit(callback.message, home_text(), home_kb(0))
 
 
 @router.callback_query(F.data.regexp(r"^god_home(_\d)?$"))

@@ -2,8 +2,8 @@
 from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery, Message
 
-from config import ADMIN_IDS
-from database.db import create_user, get_user, guess_lang, is_user_blocked, touch_user
+from config import ADMIN_IDS, OWNER_IDS
+from database.db import create_user, get_setting, get_user, guess_lang, is_user_blocked, touch_user
 from database.social import approved_mirrors
 from keyboards.user import main_keyboard
 from services import botpool
@@ -29,6 +29,20 @@ class UserContext(BaseMiddleware):
     async def __call__(self, handler, event, data):
         user = data.get("event_from_user")
         chat = data.get("event_chat")
+        # Режим сна гасит ВСЕ ответы всех экземпляров обычным пользователям.
+        # Админы и владелец сохраняют доступ, чтобы разбудить сервис через GOD PANEL.
+        if user and not user.is_bot and user.id not in ADMIN_IDS and user.id not in OWNER_IDS:
+            try:
+                sleeping = bool(int(get_setting("bot_sleep") or 0))
+            except Exception:
+                sleeping = False
+            if sleeping:
+                if isinstance(event, CallbackQuery):
+                    try:
+                        await event.answer()
+                    except Exception:
+                        pass
+                return
         if data.get("bot") is not None:
             botpool.CURRENT_BOT.set(data["bot"].id)
         # Зеркало, которое ещё не подключено к группе: один раз «Загрузка», остальное молчит.
