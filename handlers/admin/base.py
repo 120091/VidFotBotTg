@@ -18,7 +18,10 @@ def new_router():
 
 
 def back_row(target="god_home", text="⬅️ Назад"):
-    return [(text, target), ("🏠 Панель", "god_home")] if target != "god_home" else [("🏠 Панель", "god_home")]
+    """Навигация в админке: синие «Назад» и «Панель», остальные кнопки без цвета."""
+    if target != "god_home":
+        return [(text, target, "primary"), ("🏠 Панель", "god_home", "primary")]
+    return [("🏠 Панель", "god_home", "primary")]
 
 
 def confirm_kb(yes, no="god_home", yes_text="✅ Подтвердить"):
@@ -45,6 +48,7 @@ class S(StatesGroup):
     amount = State()
     vip_days = State()
     streak_days = State()
+    title_text = State()
     # настройки
     setting = State()
     sticker = State()

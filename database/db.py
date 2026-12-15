@@ -406,6 +406,9 @@ def _init_db_unlocked():
     with conn_ctx() as c:
         c.execute("""CREATE TABLE IF NOT EXISTS extra_admins (
             user_id INTEGER PRIMARY KEY, added_by INTEGER, added_at TEXT)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS user_titles (
+            user_id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
+            set_by INTEGER, set_at TEXT)""")
     load_extra_admins()
     from database.economy_ext import ensure_schema as _ext_schema
     _ext_schema()
@@ -1163,6 +1166,29 @@ def add_admin_log(admin_id, action, details="", target="", result="ok"):
             VALUES (?, ?, ?, ?, ?, ?)""",
                      (int(admin_id), str(action)[:100], str(details)[:500],
                       str(target)[:100], str(result)[:100], now_str()))
+
+
+def get_user_title(user_id):
+    """Личное звание, которое выдал владелец (пустое — нет звания)."""
+    with conn_ctx() as c:
+        row = c.execute("SELECT title FROM user_titles WHERE user_id = ?", (int(user_id),)).fetchone()
+        return (row["title"] or "") if row else ""
+
+
+def set_user_title(user_id, title, by=None):
+    """Выдать, изменить или убрать (пустая строка) звание пользователя."""
+    text = (title or "").strip()[:32]
+    if text in ("-", "—"):
+        text = ""
+    with conn_ctx() as c:
+        if not text:
+            c.execute("DELETE FROM user_titles WHERE user_id = ?", (int(user_id),))
+            return ""
+        c.execute("""INSERT INTO user_titles (user_id, title, set_by, set_at) VALUES (?, ?, ?, ?)
+                     ON CONFLICT(user_id) DO UPDATE SET title = excluded.title,
+                     set_by = excluded.set_by, set_at = excluded.set_at""",
+                  (int(user_id), text, int(by) if by else None, now_str()))
+    return text
 
 
 def get_admin_logs(limit=20, offset=0):

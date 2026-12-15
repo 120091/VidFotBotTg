@@ -174,6 +174,10 @@ async def render_section(section):
         rows += [[("🏅 Последние награды топа", "god_awards")]]
     if section == "referrals":
         rows += [[("🎯 Пороги активности", "god_ms"), ("🏁 Цели по друзьям", "god_goals")]]
+    if section == "gifts":
+        rows += [[("📨 Рассылка", "god_bc"), ("🤖 Авторассылки", "god_ap")]]
+    if section == "streak":
+        rows += [[("🔥 Настройки серии в профиле", "god_cfg_interface")]]
     rows.append(back_row())
     return text, kb(rows)
 

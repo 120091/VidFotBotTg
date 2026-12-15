@@ -60,6 +60,10 @@ def _chips(game, bet):
 
 
 def _balance(uid):
+    """Баланс для показа. У владельцев и админов его нет — у них всё бесплатно."""
+    from handlers.common import role_badge
+    if role_badge(uid):
+        return "∞"
     return (get_user(uid) or {}).get("coins", 0)
 
 
@@ -123,7 +127,9 @@ async def _home_text(uid):
 
 def _home_kb():
     games = [g for g in ORDER if G.i(f"game_{g}_on", 1)]
-    rows = [[(f"{ICONS[g]} {TITLES[g]}", f"g_{g}")] for g in games]
+    buttons = [(f"{ICONS[g]} {TITLES[g]} {ICONS[g]}", f"g_{g}") for g in games]
+    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    rows.append([("⬅️ Назад", "ui_show")])
     return kb(rows)
 
 
@@ -150,8 +156,10 @@ async def games_menu(message: Message, state=None, bot=None):
 @router.callback_query(F.data == "g_home")
 async def g_home(callback: CallbackQuery, bot):
     await callback.answer()
-    await _sweep(bot, callback.message.chat.id, callback.from_user.id)
-    await _show_home(callback.message, callback.from_user.id, edit=True)
+    uid = callback.from_user.id
+    await _drop(bot, callback.message.chat.id, uid, ("dice",))   # кубик убираем
+    _forget(bot.id, uid, "gres")                                 # это сообщение станет меню
+    await _show_home(callback.message, uid, edit=True)
 
 
 def _screen(game, uid):
@@ -160,7 +168,7 @@ def _screen(game, uid):
     for _, lab, p in _opts(game):
         if p and game in EMOJI:
             p_lines.append(f"▫️ {lab} — <b>x{_m(G.mult_for(p))}</b>")
-    text = (f"{ICONS[game]} <b>{TITLES[game]}</b>\n\n{_rules(game)}\n"
+    text = (f"{ICONS[game]} <b>{TITLES[game]}</b> {ICONS[game]}\n\n{_rules(game)}\n"
             + ("\n" + "\n".join(p_lines) + "\n" if p_lines else "")
             + f"\n🪙 Баланс: <u>{_balance(uid)} NC</u> · 🎟 Ставка: <b>{bet} NC</b>")
     rows = _chips(game, bet)
@@ -208,18 +216,48 @@ def _balance_line(uid):
 
 # ---------------- эмодзи-игры ----------------
 
-async def _sweep(bot, chat_id, uid):
-    """Удаляет предыдущий кубик/слот этого пользователя — чат не засоряется."""
-    from database import ui_state
+def _remember(bot_id, uid, kind, mid):
     try:
-        mid = ui_state.pop_msg(bot.id, uid, "dice")
+        from database import ui_state
+        ui_state.set_msg(int(bot_id), int(uid), kind, int(mid))
     except Exception:
-        return
-    if mid:
+        pass
+
+
+def _forget(bot_id, uid, kind):
+    try:
+        from database import ui_state
+        ui_state.pop_msg(int(bot_id), int(uid), kind)
+    except Exception:
+        pass
+
+
+async def _drop(bot, chat_id, uid, kinds):
+    """Удаляет из чата прошлые сообщения игры (бросок и итог) — остаётся только текущее."""
+    from database import ui_state
+    for kind in kinds:
         try:
-            await bot.delete_message(chat_id, mid)
+            mid = ui_state.pop_msg(bot.id, uid, kind)
         except Exception:
-            pass
+            continue
+        if mid:
+            try:
+                await bot.delete_message(chat_id, mid)
+            except Exception:
+                pass
+
+
+async def _sweep(bot, chat_id, uid):
+    """Убирает предыдущий кубик и предыдущий итог — чат не засоряется."""
+    await _drop(bot, chat_id, uid, ("dice", "gres"))
+
+
+async def _drop_screen(message):
+    """Убирает экран, с которого нажали кнопку: игра рисуется заново ниже."""
+    try:
+        await message.delete()
+    except Exception:
+        pass
 
 
 async def _roll(bot, chat_id, emoji, wait, uid=None):
@@ -227,11 +265,7 @@ async def _roll(bot, chat_id, emoji, wait, uid=None):
         await _sweep(bot, chat_id, uid)          # сначала убираем прошлый бросок
     msg = await bot.send_dice(chat_id, emoji=emoji)
     if uid is not None:
-        try:
-            from database import ui_state
-            ui_state.set_msg(bot.id, uid, "dice", msg.message_id)
-        except Exception:
-            pass
+        _remember(bot.id, uid, "dice", msg.message_id)
     await asyncio.sleep(wait)
     return msg
 
@@ -281,8 +315,9 @@ async def _result(bot, chat_id, uid, game, opt, win, bet, payout, mult, detail, 
         text = f"🎉 <b>Победа!</b> {detail}\n+<b>{payout - bet} NC</b> (x{_m(mult)})"
     else:
         text = f"😔 <b>Не повезло.</b> {detail}\n−<b>{bet} NC</b>"
-    await bot.send_message(chat_id, text + _balance_line(uid), reply_markup=_after_kb(game, opt),
-                           reply_to_message_id=reply_to, allow_sending_without_reply=True)
+    msg = await bot.send_message(chat_id, text + _balance_line(uid), reply_markup=_after_kb(game, opt),
+                                 reply_to_message_id=reply_to, allow_sending_without_reply=True)
+    _remember(bot.id, uid, "gres", msg.message_id)
 
 
 async def _lock_screen(message, text):
@@ -295,38 +330,43 @@ async def _lock_screen(message, text):
 async def _play_emoji(bot, callback, rid, game, opt, bet):
     emoji, title, total, wait, opts = EMOJI[game]
     label, vals = opts[opt]
-    await _lock_screen(callback.message, f"{emoji} <b>{title}</b>\nСтавка <b>{bet} NC</b> · {label}\n\n<i>Бросаю…</i>")
-    msg = await _roll(bot, callback.message.chat.id, emoji, wait, callback.from_user.id)
+    chat_id = callback.message.chat.id
+    await _drop_screen(callback.message)          # старый экран и прошлая игра убираются
+    msg = await _roll(bot, chat_id, emoji, wait, callback.from_user.id)
     value = msg.dice.value
     mult = G.mult_for(len(vals) / total)
     win = value in vals
     payout = int(bet * mult) if win else 0
     G.settle(rid, "won" if win else "lost", payout, mult if win else None)
-    await _result(bot, callback.message.chat.id, callback.from_user.id, game, str(opt), win, bet, payout, mult,
+    await _result(bot, chat_id, callback.from_user.id, game, str(opt), win, bet, payout, mult,
                   f"Выпало: <b>{value}</b>", reply_to=msg.message_id)
 
 
 async def _play_duel(bot, callback, rid, bet):
-    await _lock_screen(callback.message, f"⚔️ <b>Дуэль кубиков</b>\nСтавка <b>{bet} NC</b>\n\n<i>Бросаем…</i>")
-    mine = await _roll(bot, callback.message.chat.id, "🎲", 3.6, callback.from_user.id)
-    theirs = await _roll(bot, callback.message.chat.id, "🎲", 3.6, callback.from_user.id)
+    chat_id = callback.message.chat.id
+    uid = callback.from_user.id
+    await _drop_screen(callback.message)
+    mine = await _roll(bot, chat_id, "🎲", 3.6, uid)
+    theirs = await _roll(bot, chat_id, "🎲", 3.6, uid)
     a, b = mine.dice.value, theirs.dice.value
     mult = _duel_mult()
     if a == b:
         G.settle(rid, "refund")
-        await bot.send_message(callback.from_user.id, f"🤝 <b>Ничья</b> {a}:{b} — ставка возвращена." + _balance_line(callback.from_user.id),
-                               reply_markup=_after_kb("duel", "0"))
+        sent = await bot.send_message(chat_id, f"⚔️ <b>Дуэль кубиков</b> ⚔️\n🤝 <b>Ничья</b> {a}:{b} — ставка возвращена."
+                                      + _balance_line(uid), reply_markup=_after_kb("duel", "0"))
+        _remember(bot.id, uid, "gres", sent.message_id)
         return
     win = a > b
     payout = int(bet * mult) if win else 0
     G.settle(rid, "won" if win else "lost", payout, mult if win else None)
-    await _result(bot, callback.message.chat.id, callback.from_user.id, "duel", "0", win, bet, payout, mult,
+    await _result(bot, chat_id, uid, "duel", "0", win, bet, payout, mult,
                   f"Ты <b>{a}</b> · бот <b>{b}</b>", reply_to=theirs.message_id)
 
 
 async def _play_slots(bot, callback, rid, bet):
-    await _lock_screen(callback.message, f"🎰 <b>Слоты «Семёрки»</b>\nСтавка <b>{bet} NC</b>\n\n<i>Крутим…</i>")
-    msg = await _roll(bot, callback.message.chat.id, "🎰", 2.4, callback.from_user.id)
+    chat_id = callback.message.chat.id
+    await _drop_screen(callback.message)
+    msg = await _roll(bot, chat_id, "🎰", 2.4, callback.from_user.id)
     v = msg.dice.value
     reels = [((v - 1) >> (2 * k)) & 3 for k in range(3)]
     shown = " ".join(SLOT_SYMS[r] for r in reels)
@@ -349,8 +389,9 @@ async def _play_slots(bot, callback, rid, bet):
         text = f"😐 <b>{kind}</b> {shown}\nВозврат <b>{payout} NC</b> (x{_m(mult)}), итого −{bet - payout}"
     else:
         text = f"😔 <b>Не повезло.</b> {shown}\n−<b>{bet} NC</b>"
-    await bot.send_message(callback.message.chat.id, text + _balance_line(uid), reply_markup=_after_kb("slots", "0"),
-                           reply_to_message_id=msg.message_id, allow_sending_without_reply=True)
+    sent = await bot.send_message(chat_id, text + _balance_line(uid), reply_markup=_after_kb("slots", "0"),
+                                  reply_to_message_id=msg.message_id, allow_sending_without_reply=True)
+    _remember(bot.id, uid, "gres", sent.message_id)
 
 
 # ---------------- лестничные игры ----------------

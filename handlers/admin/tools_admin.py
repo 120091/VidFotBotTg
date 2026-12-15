@@ -187,8 +187,10 @@ async def health_report():
     with conn_ctx() as c:
         q = c.execute("SELECT file_type, COUNT(*) n FROM content WHERE status='pending' GROUP BY file_type").fetchall()
         old = c.execute("SELECT MIN(created_at) m FROM content WHERE status='pending'").fetchone()["m"]
-        has = c.execute("SELECT 1 FROM sqlite_master WHERE name='mod_dirty'").fetchone()
-        dirty = c.execute("SELECT COUNT(*) n FROM mod_dirty").fetchone()["n"] if has else 0
+        try:                     # mod_dirty создаётся по требованию — проверяем аккуратно (PostgreSQL тоже)
+            dirty = c.execute("SELECT COUNT(*) n FROM mod_dirty").fetchone()["n"]
+        except Exception:
+            dirty = 0
         pb = c.execute("SELECT status, COUNT(*) n FROM partner_bots WHERE status!='deleted' GROUP BY status").fetchall()
         users = c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]
     pend = {r["file_type"]: r["n"] for r in q}

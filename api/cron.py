@@ -416,9 +416,26 @@ async def _run_job(job: str, mode: str = "set"):
         try:
             from handlers.admin.home import home_kb
             markup = home_kb(0)
-            out["home_kb"] = {"ok": True, "buttons": len(markup.inline_keyboard)}
+            paint = [(b.text, getattr(b, "style", None)) for r in markup.inline_keyboard for b in r]
+            out["home_kb"] = {"ok": True, "rows": len(markup.inline_keyboard),
+                              "colored": [p for p in paint if p[1]],
+                              "plain": sum(1 for p in paint if not p[1])}
         except Exception as exc:
             out["home_kb"] = {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+        try:
+            from handlers.games import _home_kb as games_kb
+            out["games_kb"] = [b.text for r in games_kb().inline_keyboard for b in r]
+        except Exception as exc:
+            out["games_kb"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+        try:
+            from database.db import get_user_title, set_user_title
+            set_user_title(uid, "проверка")
+            got = get_user_title(uid)
+            set_user_title(uid, "")
+            out["title"] = {"ok": got == "проверка", "value": got,
+                            "cleared": get_user_title(uid) == ""}
+        except Exception as exc:
+            out["title"] = {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
         return out
 
     if job == "usercard":

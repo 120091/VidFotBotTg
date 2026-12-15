@@ -63,12 +63,19 @@ from services import theme as _theme
 
 
 def kb(rows):
-    """rows: [[(text, callback_or_url), ...], ...]; url, если начинается с http."""
+    """rows: [[(text, callback_or_url[, style]), ...], ...]; url, если начинается с http.
+
+    Цвет кнопки задаётся ТОЛЬКО явно третьим элементом кортежа ("primary" — синий,
+    "success" — зелёный, "danger" — красный). Автоматической «зебры» по эмодзи нет:
+    раньше цвет зависел от первого символа и панель выглядела случайной.
+    """
     out = []
     for row in rows:
         line = []
-        for text, target in row:
-            extra = {"style": _theme.style_for(text)} if _theme.modern() and _theme.style_for(text) else {}
+        for item in row:
+            text, target = item[0], item[1]
+            style = item[2] if len(item) > 2 else None
+            extra = {"style": style} if (_theme.modern() and style) else {}
             if str(target).startswith(("http://", "https://", "tg://")):
                 line.append(InlineKeyboardButton(text=text, url=target, **extra))
             else:

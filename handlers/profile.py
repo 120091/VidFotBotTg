@@ -80,13 +80,24 @@ async def render_profile(bot, lang, user):
     titles = t(lang, "lvl_titles").split("|")
     title = titles[min(len(titles) - 1, [1, 3, 6, 10, 15, 25, 40].index(
         max(x for x in [1, 3, 6, 10, 15, 25, 40] if x <= level)))]
+    from database.db import get_user_title
+    from handlers.common import is_admin
+    custom = get_user_title(uid)          # звание, которое выдал владелец
+    if custom:
+        title = custom
+    role = "👑 владелец" if uid in ADMIN_IDS else ("🛡 админ" if is_admin(uid) else "")
     rank, _ = get_user_rank(uid, "xp", "all")
     since = parse_dt(u.get("registered_at")) if u.get("registered_at") else None
     days = max(1, (utcnow() - since).days + 1) if since else 1
     ov = referral_overview(uid)
-    text = t(lang, "profile2", name=esc(user.full_name), badge=t(lang, "vip_badge") if vip["active"] else "",
-             uid=uid, level=level, title=title, bar=_bar(cur, need),
-             rank=f"#{rank}" if rank else "—", balance=u.get("coins", 0),
+    badge = (t(lang, "vip_badge") if vip["active"] else "")
+    if role:
+        badge = (badge + " · " if badge else "") + role
+    text = t(lang, "profile2", name=esc(user.full_name), badge=badge,
+             uid=uid, level=level, title=title,
+             bar=f"{_bar(cur, need)} <code>{cur}/{need}</code> XP",
+             rank=f"#{rank}" if rank else "—",
+             balance="∞" if role else u.get("coins", 0),
              views=u.get("photos_viewed", 0) + u.get("videos_viewed", 0),
              pv=u.get("photos_viewed", 0), vv=u.get("videos_viewed", 0),
              up=cs["total"], ap=cs["approved"], friends=ov["total"],
