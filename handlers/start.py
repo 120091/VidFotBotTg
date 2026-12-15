@@ -1,7 +1,7 @@
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove
 
 from config import ADMIN_IDS
 from database.db import create_user, get_setting, get_user, guess_lang, set_lang, SUPPORTED_LANGS
@@ -9,7 +9,7 @@ from database.referrals import register_referral
 from handlers.common import is_admin, kb
 from keyboards.user import main_keyboard
 from services import botpool
-from services.i18n import LANG_NAMES, PICK_LANG_TEXT, t
+from services.i18n import LANG_NAMES, PICK_LANG_TEXT, t, variants
 from services.stickers import send_sticker
 
 router = Router()
@@ -80,6 +80,49 @@ async def send_home(message, u, lang, admin):
     except Exception:
         pass
     await message.answer(text, reply_markup=kb(rows))
+
+
+async def _show_panel(target, lang, admin, edit=False):
+    """Возвращает нижнюю панель (reply-клавиатуру)."""
+    text = "⚡ " + t(lang, "menu_quick") + "\n\n<i>Панель вернулась. Спрятать — кнопка ниже.</i>"
+    if edit:
+        try:
+            await target.edit_text(text, reply_markup=main_keyboard(lang, admin))
+            return
+        except Exception:
+            pass
+    await target.answer(text, reply_markup=main_keyboard(lang, admin))
+
+
+@router.message(F.text.in_(variants("btn_hide_panel")))
+async def hide_panel(message: Message, lang: str, state: FSMContext):
+    """🙈 Скрыть панель: убираем reply-клавиатуру, оставляем кнопку возврата."""
+    await state.clear()
+    await message.answer(
+        "🙈 <b>Панель спрятана.</b>\n\nОна вернётся по кнопке ниже или командой /menu.",
+        reply_markup=ReplyKeyboardRemove())
+    await message.answer("☰ Меню", reply_markup=kb([[("☰ Показать меню", "ui_show")]]))
+
+
+@router.message(F.text.in_(variants("btn_show_panel")))
+@router.message(Command("menu"))
+async def show_panel(message: Message, lang: str, state: FSMContext):
+    await state.clear()
+    await _show_panel(message, lang, is_admin(message.from_user.id))
+
+
+@router.callback_query(F.data == "ui_show")
+async def show_panel_cb(callback: CallbackQuery, lang: str):
+    await callback.answer()
+    await _show_panel(callback.message, lang, is_admin(callback.from_user.id), edit=True)
+
+
+@router.callback_query(F.data == "ui_hide")
+async def hide_panel_cb(callback: CallbackQuery, lang: str):
+    await callback.answer()
+    await callback.message.answer("🙈 Панель спрятана. Вернуть — ☰ Меню ниже или /menu.",
+                                  reply_markup=ReplyKeyboardRemove())
+    await callback.message.answer("☰ Меню", reply_markup=kb([[("☰ Показать меню", "ui_show")]]))
 
 
 @router.message(Command("setbanner"))

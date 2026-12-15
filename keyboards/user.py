@@ -16,6 +16,9 @@ def main_keyboard(lang="ru", admin=False):
         rows = [items[:1]] + [items[i:i + 2] for i in range(1, len(items), 2)]
     else:
         rows = [items[i:i + 2] for i in range(0, len(items), 2)]
+    # Служебный ряд: спрятать панель, чтобы не мешала. Вернуть — кнопкой «☰ Показать меню»
+    # в сообщении или командой /menu.
+    rows.append([t(lang, "btn_hide_panel")])
     if admin:
         rows.append([t(lang, "btn_admin")])
 

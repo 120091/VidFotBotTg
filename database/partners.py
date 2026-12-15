@@ -42,6 +42,11 @@ def list_bots(owner_id=None, status=None):
         return [dict(r) for r in c.execute(q + " ORDER BY created_at", p)]
 
 
+def set_username(bot_id, username):
+    with conn_ctx() as c:
+        c.execute("UPDATE partner_bots SET username = ? WHERE bot_id = ?", (username, int(bot_id)))
+
+
 def set_status(bot_id, status, error=""):
     with conn_ctx() as c:
         c.execute("UPDATE partner_bots SET status = ?, last_error = ? WHERE bot_id = ?",

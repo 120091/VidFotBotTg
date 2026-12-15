@@ -139,15 +139,18 @@ async def _show_home(target, uid, edit=False):
 
 
 @router.message(menu_btn("btn_games"))
-async def games_menu(message: Message, state=None):
+async def games_menu(message: Message, state=None, bot=None):
     if state:
         await state.clear()
+    if bot is not None:
+        await _sweep(bot, message.chat.id, message.from_user.id)
     await _show_home(message, message.from_user.id)
 
 
 @router.callback_query(F.data == "g_home")
-async def g_home(callback: CallbackQuery):
+async def g_home(callback: CallbackQuery, bot):
     await callback.answer()
+    await _sweep(bot, callback.message.chat.id, callback.from_user.id)
     await _show_home(callback.message, callback.from_user.id, edit=True)
 
 
@@ -205,8 +208,30 @@ def _balance_line(uid):
 
 # ---------------- эмодзи-игры ----------------
 
-async def _roll(bot, chat_id, emoji, wait):
+async def _sweep(bot, chat_id, uid):
+    """Удаляет предыдущий кубик/слот этого пользователя — чат не засоряется."""
+    from database import ui_state
+    try:
+        mid = ui_state.pop_msg(bot.id, uid, "dice")
+    except Exception:
+        return
+    if mid:
+        try:
+            await bot.delete_message(chat_id, mid)
+        except Exception:
+            pass
+
+
+async def _roll(bot, chat_id, emoji, wait, uid=None):
+    if uid is not None:
+        await _sweep(bot, chat_id, uid)          # сначала убираем прошлый бросок
     msg = await bot.send_dice(chat_id, emoji=emoji)
+    if uid is not None:
+        try:
+            from database import ui_state
+            ui_state.set_msg(bot.id, uid, "dice", msg.message_id)
+        except Exception:
+            pass
     await asyncio.sleep(wait)
     return msg
 
@@ -271,7 +296,7 @@ async def _play_emoji(bot, callback, rid, game, opt, bet):
     emoji, title, total, wait, opts = EMOJI[game]
     label, vals = opts[opt]
     await _lock_screen(callback.message, f"{emoji} <b>{title}</b>\nСтавка <b>{bet} NC</b> · {label}\n\n<i>Бросаю…</i>")
-    msg = await _roll(bot, callback.message.chat.id, emoji, wait)
+    msg = await _roll(bot, callback.message.chat.id, emoji, wait, callback.from_user.id)
     value = msg.dice.value
     mult = G.mult_for(len(vals) / total)
     win = value in vals
@@ -283,8 +308,8 @@ async def _play_emoji(bot, callback, rid, game, opt, bet):
 
 async def _play_duel(bot, callback, rid, bet):
     await _lock_screen(callback.message, f"⚔️ <b>Дуэль кубиков</b>\nСтавка <b>{bet} NC</b>\n\n<i>Бросаем…</i>")
-    mine = await _roll(bot, callback.message.chat.id, "🎲", 3.6)
-    theirs = await _roll(bot, callback.message.chat.id, "🎲", 3.6)
+    mine = await _roll(bot, callback.message.chat.id, "🎲", 3.6, callback.from_user.id)
+    theirs = await _roll(bot, callback.message.chat.id, "🎲", 3.6, callback.from_user.id)
     a, b = mine.dice.value, theirs.dice.value
     mult = _duel_mult()
     if a == b:
@@ -301,7 +326,7 @@ async def _play_duel(bot, callback, rid, bet):
 
 async def _play_slots(bot, callback, rid, bet):
     await _lock_screen(callback.message, f"🎰 <b>Слоты «Семёрки»</b>\nСтавка <b>{bet} NC</b>\n\n<i>Крутим…</i>")
-    msg = await _roll(bot, callback.message.chat.id, "🎰", 2.4)
+    msg = await _roll(bot, callback.message.chat.id, "🎰", 2.4, callback.from_user.id)
     v = msg.dice.value
     reels = [((v - 1) >> (2 * k)) & 3 for k in range(3)]
     shown = " ".join(SLOT_SYMS[r] for r in reels)

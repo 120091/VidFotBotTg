@@ -52,6 +52,10 @@ def ensure_schema():
         c.execute("""CREATE TABLE IF NOT EXISTS partner_greeted (
             bot_id INTEGER NOT NULL, user_id INTEGER NOT NULL, message_id INTEGER,
             PRIMARY KEY (bot_id, user_id))""")
+        c.execute("""CREATE TABLE IF NOT EXISTS bot_ui_state (
+            bot_id INTEGER NOT NULL, user_id INTEGER NOT NULL, kind TEXT NOT NULL,
+            message_id INTEGER NOT NULL, updated_at TEXT,
+            PRIMARY KEY (bot_id, user_id, kind))""")
         c.execute("""CREATE TABLE IF NOT EXISTS partner_file_cache (
             bot_id INTEGER NOT NULL, content_id INTEGER NOT NULL, file_id TEXT NOT NULL,
             PRIMARY KEY (bot_id, content_id))""")

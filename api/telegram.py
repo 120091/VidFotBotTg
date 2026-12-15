@@ -103,6 +103,11 @@ async def _main_runtime():
             dp.include_router(router)
         from services import texts
         texts.load()
+        try:                       # поднимаем зеркала: вебхуки, пул, оформление
+            from services import mirrors
+            await mirrors.sync()
+        except Exception as exc:
+            print(f"[NEXORA webhook] mirror sync failed: {type(exc).__name__}")
         try:
             from services import emoji, commands
             emoji.load_from_db()
@@ -155,6 +160,16 @@ async def _dispatch(bot_key: str, update: dict):
         available = {str(primary_bot.id): primary_bot}
         available.update({str(candidate.id): candidate for candidate in mirror_bots})
         bot = available.get(bot_key)
+        if bot is None:
+            # зеркало, созданное после старта процесса: поднимаем прямо из базы
+            try:
+                from services import mirrors
+                bot = mirrors.instance(int(bot_key))
+                if bot is not None:
+                    await mirrors.connect(int(bot_key), activate=True)
+            except Exception as exc:
+                print(f"[NEXORA webhook] lazy mirror {bot_key}: {type(exc).__name__}")
+                bot = None
         if bot is None:
             raise LookupError("Unknown main-bot instance")
         bot_id = bot.id

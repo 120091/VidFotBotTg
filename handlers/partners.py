@@ -157,7 +157,7 @@ async def view(callback: CallbackQuery):
             [("🚫 Чёрный список", f"pb_b_{b['bot_id']}"), ("🗑 Удалить", f"pb_d_{b['bot_id']}")],
             [("⬅️ К списку", "p_bots")]]
     await callback.message.answer(
-        f"🪞 <b>Твоё зеркало {_title(b)}</b> · {'🟢 работает' if b['status'] == 'active' else '⏸ пауза' if b['status'] == 'paused' else '⏳ ждёт подключения к группе' if b['status'] == 'pending' else '⚠️ ошибка'}\n"
+        f"🪞 <b>Твоё зеркало {_title(b)}</b> · {'🟢 работает' if b['status'] == 'active' else '⏸ пауза' if b['status'] == 'paused' else '⏳ подключается' if b['status'] == 'pending' else '⚠️ ошибка'}\n"
         f"{esc(b.get('last_error') or '')}\n"
         f"👥 Пользователей: <b>{st['users']}</b>\n👀 Просмотров: <b>{st['views']}</b>\n"
         f"💰 Заработано: <b>{st['earned']} NC</b>\n🚫 В чёрном списке: {st['banned']}", reply_markup=kb(rows))
@@ -198,9 +198,18 @@ async def managed(update: ManagedBotUpdated, bot):
         return
     if len(partners.list_bots(owner)) >= MAX_BOTS or not partners.add_bot(new.id, owner, new.username, token):
         return
-    await botpool.notify_user(owner, f"✅ Зеркало @{new.username} создано и подключено! Запуск до 20 секунд.\n"
-                                     f"Открой: https://t.me/{new.username}")
-    await group_hint(new.id, new.username)
+    from services import mirrors
+    ok, why = await mirrors.connect(new.id)
+    if ok:
+        await botpool.notify_user(
+            owner,
+            f"✅ <b>Зеркало @{new.username} работает</b>\n\n"
+            f"Открой его и нажми Start: https://t.me/{new.username}\n"
+            "Это твой собственный бот с тем же контентом и теми же монетами, что и в основном — "
+            "баланс, VIP и всё остальное общее. Обновления NEXORA приходят в зеркало автоматически.")
+    else:
+        await botpool.notify_user(owner, f"⚠️ Зеркало @{new.username} создано, но запуск не удался: {html.escape(why)}.")
+        await group_hint(new.id, new.username)
 
 
 @router.callback_query(F.data == "pb_token")
@@ -243,29 +252,31 @@ async def got_token(message: Message, state: FSMContext, bot):
         await message.answer("⚠️ Этот бот принадлежит другому пользователю.")
         return
     await state.clear()
-    await message.answer(f"✅ Зеркало @{me.username} подключено. Запуск до 20 секунд.\n"
-                         f"Открой: https://t.me/{me.username}")
+    from services import mirrors
+    ok, why = await mirrors.connect(me.id)
+    if ok:
+        await message.answer(f"✅ <b>Зеркало @{me.username} работает.</b>\n"
+                             f"Открой и нажми Start: https://t.me/{me.username}")
+    else:
+        await message.answer(f"⚠️ Токен принят, но запуск не удался: {html.escape(why)}.")
+        await group_hint(me.id, me.username)
     await _home(message, message.from_user.id, bot)
-    await group_hint(me.id, me.username)
 
 
 async def group_hint(bot_id, username):
-    """Зеркало ждёт подключения: владельцу NEXORA уходят юз и ID, и кнопка добавления в группу."""
-    link = f"https://t.me/{username}?startgroup=nexora&admin=delete_messages+post_messages"
+    """Зеркало не поднялось само: владельцу NEXORA уходит отчёт и кнопка «поднять ещё раз»."""
     from config import OWNER_IDS
     for owner in sorted(OWNER_IDS):
         await botpool.notify_user(
-            owner, f"🪞 Новое зеркало: @{username}\n🆔 ID: <code>{bot_id}</code>\n\n"
-                   "Чтобы оно заработало, добавь его в группу модерации и архива (выбери группу NEXORA). "
-                   "Пока бота нет в группе, у пользователей зеркала висит «Загрузка контента».",
-            reply_markup=kb([[("➕ Добавить в группу", link)],
-                             [("✅ Подключить вручную", f"pb_act_{bot_id}")]]))
+            owner, f"🪞 Зеркало @{username} не запустилось\n🆔 ID: <code>{bot_id}</code>\n\n"
+                   "Нажми «Поднять» — бот сам поставит вебхук и включит зеркало. "
+                   "Если не помогает, владельцу зеркала нужно создать его заново.",
+            reply_markup=kb([[("🔁 Поднять", f"pb_act_{bot_id}")]]))
 
 
 @router.callback_query(F.data.regexp(r"^pb_act_\d+$"))
 async def manual_activate(callback: CallbackQuery):
     from config import OWNER_IDS
-    from services import partner_runner
     if callback.from_user.id not in OWNER_IDS:
         await callback.answer("⛔", show_alert=True)
         return
@@ -274,8 +285,10 @@ async def manual_activate(callback: CallbackQuery):
     if not row or row["status"] != "pending":
         await callback.answer("Это зеркало уже подключено или удалено.", show_alert=True)
         return
-    await callback.answer("Подключаю…")
-    await partner_runner.activate(bid)
+    await callback.answer("Поднимаю…")
+    from services import mirrors
+    ok, why = await mirrors.connect(bid, force=True)
+    await callback.message.answer("✅ Зеркало работает." if ok else f"⚠️ Не вышло: {html.escape(why)}")
 
 
 # ---------- рассылка ----------

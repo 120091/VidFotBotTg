@@ -262,6 +262,21 @@ async def _run_job(job: str, mode: str = "set"):
             "pay_texts": _pay_texts_probe(),
         }
 
+    if job == "mirrors":
+        # Поднимает все зеркала: вебхуки, пул экземпляров, статусы.
+        await _runtime_ready()
+        _STAGE["name"] = "mirror sync"
+        from database import partners
+        from services import mirrors
+
+        rows = partners.list_bots()
+        before = [{"bot_id": r["bot_id"], "username": r.get("username"), "status": r["status"],
+                   "has_token": bool((r.get("token") or "").strip())} for r in rows]
+        result = await mirrors.sync(force=(mode == "force"))
+        after = [{"bot_id": r["bot_id"], "username": r.get("username"), "status": r["status"]}
+                 for r in partners.list_bots()]
+        return {"host": mirrors.HOST, "before": before, "sync": result, "after": after}
+
     if job == "shop":
         # Проверка магазина без побочных эффектов: тарифы VIP, панель меню,
         # расчёт своей суммы NC и разбор payload новой покупки.

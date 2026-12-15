@@ -13,6 +13,7 @@ from services.features import MENU_FEATURE, is_on
 
 MENU_KEYS = tuple(MENU_FEATURE) + ("btn_admin",)
 MENU_TEXTS = set().union(*(variants(k) for k in MENU_KEYS))
+MENU_TEXTS |= set(variants("btn_hide_panel")) | set(variants("btn_show_panel"))
 TEXT_FEATURE = {txt: feat for key, feat in MENU_FEATURE.items() for txt in variants(key)}
 # callback_data (префикс) -> функция, которую можно отключить в панели
 CALLBACK_FEATURE = {"p_mirrors": "mirrors", "mirror_submit": "mirrors", "p_lang": "lang",
