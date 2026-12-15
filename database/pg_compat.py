@@ -404,9 +404,7 @@ def connect_postgres(url: str, schema: str) -> Connection:
 
             pool = ConnectionPool(
                 conninfo=url,
-                # libpq applies the schema at connect time, so the session can
-                # never inherit another pool's search_path.
-                kwargs={"autocommit": True, "options": f"-c search_path={schema},public"},
+                kwargs={"autocommit": True},
                 min_size=0,
                 max_size=2,
                 timeout=8,
