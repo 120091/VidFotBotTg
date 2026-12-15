@@ -378,62 +378,6 @@ async def _run_job(job: str, mode: str = "set"):
             out["crypto_error"] = f"{type(exc).__name__}: {exc}"
         return out
 
-    if job == "groupmedia":
-        # Файл, присланный владельцем прямо в группу-архив, должен сразу попасть в базу.
-        # Проверяем цепочку без реальной отправки в группу: бот и сообщение — заглушки.
-        await _runtime_ready()
-        _STAGE["name"] = "group media"
-        from types import SimpleNamespace
-        from config import ADMIN_IDS
-        from database.db import get_setting, conn_ctx
-        import handlers.modpanel as mp
-
-        if not ADMIN_IDS:
-            return {"error": "ADMIN_IDS is empty"}
-        uid = sorted(ADMIN_IDS)[0]
-        chat_id = int(get_setting("mod_chat_id") or 0)
-        if not chat_id:
-            return {"error": "mod_chat_id is not set"}
-
-        replies = []
-
-        class FakeMsg:
-            def __init__(self):
-                self.chat = SimpleNamespace(id=-100777, type="supergroup")
-                self.message_id = 987654
-                self.media_group_id = None
-                self.from_user = SimpleNamespace(id=uid, is_bot=False, username="probe")
-                self.photo = [SimpleNamespace(file_id="PROBE", file_unique_id="probe-uniq-1",
-                                              file_size=1, width=1, height=1)]
-                self.video = None
-                self.video_note = None
-
-            async def reply(self, text, **kw):
-                replies.append(text)
-
-        class FakeBot:
-            id = 0
-
-            async def download(self, *a, **kw):
-                raise RuntimeError("probe")
-
-        fake = FakeMsg()
-        fake_bot = FakeBot()
-        fake_bot.id = int(__import__("loader").bot.id)
-        await mp._save_group_media(fake, fake_bot, "PROBE", "probe-uniq-1", "photo")
-
-        saved = None
-        with conn_ctx() as c:
-            row = c.execute("SELECT id, status, storage_chat_id, moderated_by FROM content "
-                            "WHERE file_unique_id = ?", ("probe-uniq-1",)).fetchone()
-            if row:
-                saved = dict(row)
-        if saved:
-            with conn_ctx() as c:
-                c.execute("DELETE FROM content WHERE id = ?", (saved["id"],))
-        return {"in_group": mp._in_group(chat_id), "saved": saved,
-                "consumed": bool(saved), "cleanup": saved is not None, "replies": replies}
-
     if job == "shop":
         # Проверка магазина без побочных эффектов: тарифы VIP, панель меню,
         # расчёт своей суммы NC и разбор payload новой покупки.
