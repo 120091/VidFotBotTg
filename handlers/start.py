@@ -63,9 +63,11 @@ async def send_home(message, u, lang, admin):
     from database.db import get_balance, vip_info
     from services import theme
     if not theme.modern():
+        _set_panel(getattr(message.bot, "id", 0), u.id, False)
         await message.answer(t(lang, "welcome_admin" if admin else "welcome_back"),
                              reply_markup=main_keyboard(lang, admin))
         return
+    _set_panel(getattr(message.bot, "id", 0), u.id, False)
     await message.answer("⚡ " + t(lang, "menu_quick"), reply_markup=main_keyboard(lang, admin))
     from handlers.common import role_badge
     text = theme.home_card(lang, (u.first_name or "—")[:30].replace("<", "‹"), get_balance(u.id),
@@ -96,35 +98,52 @@ async def _show_panel(target, lang, admin, edit=False):
     await target.answer(text, reply_markup=main_keyboard(lang, admin))
 
 
-@router.message(F.text.in_(variants("btn_hide_panel")))
-async def hide_panel(message: Message, lang: str, state: FSMContext):
-    """🙈 Скрыть панель: убираем reply-клавиатуру, оставляем кнопку возврата."""
-    await state.clear()
-    await message.answer(
-        "🙈 <b>Панель спрятана.</b>\n\nОна вернётся по кнопке ниже или командой /menu.",
-        reply_markup=ReplyKeyboardRemove())
-    await message.answer("☰ Меню", reply_markup=kb([[("☰ Показать меню", "ui_show")]]))
+def _panel_hidden(bot_id, user_id):
+    from database import ui_state
+    try:
+        return ui_state.get_msg(bot_id, user_id, "panel") == 1
+    except Exception:
+        return False
 
 
-@router.message(F.text.in_(variants("btn_show_panel")))
+def _set_panel(bot_id, user_id, hidden):
+    from database import ui_state
+    try:
+        ui_state.set_msg(bot_id, user_id, "panel", 1 if hidden else 0)
+    except Exception:
+        pass
+
+
+async def _hide_panel(target, bot_id, user_id):
+    """Прячет нижнюю панель."""
+    _set_panel(bot_id, user_id, True)
+    await target.answer("🙈 Панель убрана. Вернуть — кнопка «☰ Меню» рядом с полем ввода "
+                        "или команда /menu.", reply_markup=ReplyKeyboardRemove())
+    await target.answer("☰ Меню", reply_markup=kb([[("☰ Показать меню", "ui_show")]]))
+
+
 @router.message(Command("menu"))
-async def show_panel(message: Message, lang: str, state: FSMContext):
+async def toggle_panel(message: Message, lang: str, state: FSMContext, bot):
+    """☰ Меню из кнопки Telegram рядом с полем ввода: панель появляется и убирается."""
     await state.clear()
-    await _show_panel(message, lang, is_admin(message.from_user.id))
+    if _panel_hidden(bot.id, message.from_user.id):
+        await _show_panel(message, lang, is_admin(message.from_user.id))
+        _set_panel(bot.id, message.from_user.id, False)
+    else:
+        await _hide_panel(message, bot.id, message.from_user.id)
 
 
 @router.callback_query(F.data == "ui_show")
-async def show_panel_cb(callback: CallbackQuery, lang: str):
+async def show_panel_cb(callback: CallbackQuery, lang: str, bot):
     await callback.answer()
     await _show_panel(callback.message, lang, is_admin(callback.from_user.id), edit=True)
+    _set_panel(bot.id, callback.from_user.id, False)
 
 
 @router.callback_query(F.data == "ui_hide")
-async def hide_panel_cb(callback: CallbackQuery, lang: str):
+async def hide_panel_cb(callback: CallbackQuery, lang: str, bot):
     await callback.answer()
-    await callback.message.answer("🙈 Панель спрятана. Вернуть — ☰ Меню ниже или /menu.",
-                                  reply_markup=ReplyKeyboardRemove())
-    await callback.message.answer("☰ Меню", reply_markup=kb([[("☰ Показать меню", "ui_show")]]))
+    await _hide_panel(callback.message, bot.id, callback.from_user.id)
 
 
 @router.message(Command("setbanner"))
