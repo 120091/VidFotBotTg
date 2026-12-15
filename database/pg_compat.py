@@ -335,7 +335,10 @@ class Connection:
         if added_returning:
             raise sqlite3.NotSupportedError("executemany with RETURNING is not supported by the compatibility adapter")
         try:
-            return Cursor(self._raw.executemany(translated, seq_of_parameters))
+            # psycopg3 exposes executemany on cursors only, not on connections.
+            cur = self._raw.cursor()
+            cur.executemany(translated, seq_of_parameters)
+            return Cursor(cur)
         except Exception as exc:
             mapped = _sqlite_error(exc)
             if mapped is exc:
@@ -356,7 +359,9 @@ class Connection:
         self._raw.rollback()
 
     def cursor(self):
-        return Cursor(self._raw.cursor())
+        # sqlite3 cursors expose execute()/executemany(); mirror that by handing
+        # back this connection instead of a psycopg cursor without those methods.
+        return self
 
     def close(self):
         if not self._closed:
