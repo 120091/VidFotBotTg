@@ -54,12 +54,14 @@ def card(uid):
             f"🔥 Серия: {_streak(uid)}\n"
             f"🚫 Блокировка: {('да — ' + esc(blk['reason'])) if blk else 'нет'}"
             f"{' · бот остановлен пользователем' if u.get('bot_blocked') else ''}")
-    rows = [[("➕ Начислить NC", f"god_ua_add_{uid}"), ("➖ Списать NC", f"god_ua_sub_{uid}")],
-            [("💎 Выдать VIP", f"god_ua_vip_{uid}"), ("❌ Снять VIP", f"god_ua_unvip_{uid}")],
-            [("🔓 Разблокировать" if blk else "🚫 Заблокировать", f"god_ua_blk_{uid}")],
-            [("🧾 История операций", f"god_ua_hist_{uid}"), ("👥 Рефералы", f"god_ua_refs_{uid}")],
-            [("🎮 Игры: вкл/выкл", f"god_gban_{uid}")],
-            [("✉️ Написать", f"god_ua_dm_{uid}"), ("🔥 Сбросить серию", f"god_ua_streakreset_{uid}")],
+    rows = [[("➕ Начислить", f"god_ua_add_{uid}"), ("➖ Списать", f"god_ua_sub_{uid}")],
+            [("💎 VIP выдать", f"god_ua_vip_{uid}"), ("❌ VIP снять", f"god_ua_unvip_{uid}")],
+            [("🔥 Серия +", f"god_ua_stadd_{uid}"), ("🔥 Серия −", f"god_ua_stsub_{uid}")],
+            [("🔓 Разблокировать" if blk else "🚫 Заблокировать", f"god_ua_blk_{uid}"),
+             ("🎮 Игры", f"god_gban_{uid}")],
+            [("🧾 NC", f"god_ua_hist_{uid}"), ("💳 Платежи", f"god_ua_pay_{uid}"),
+             ("👥 Рефералы", f"god_ua_refs_{uid}")],
+            [("✉️ От бота", f"god_ua_dm_{uid}"), ("🎩 От админа", f"god_ua_dma_{uid}")],
             back_row("god_users")]
     return text, kb(rows)
 
@@ -137,7 +139,6 @@ async def nc_confirm(callback: CallbackQuery, state: FSMContext):
     audit(callback, "nc_change", f"user:{d['uid']}", f"{amount:+d}; {d['reason']}")
     await callback.answer("Готово")
     await safe_edit(callback.message, f"✅ Баланс: <b>{bal} NC</b> ({amount:+d})")
-    u = get_user(d["uid"]) or {}
     await botpool.notify_user(d["uid"], f"🪙 Баланс изменён администратором: <b>{amount:+d} NC</b>.\n"
                               f"Причина: {esc(d['reason'])}")
 
@@ -227,6 +228,54 @@ async def unvip_do(callback: CallbackQuery):
     await safe_edit(callback.message, text, markup)
 
 
+# ---------- серия ----------
+
+@router.callback_query(F.data.regexp(r"^god_ua_(stadd|stsub)_\d+$"))
+async def streak_start(callback: CallbackQuery, state: FSMContext):
+    _, _, op, uid = callback.data.split("_")
+    await state.set_state(S.streak_days)
+    await state.update_data(uid=int(uid), sop=op)
+    await callback.answer()
+    await callback.message.answer(
+        ("Сколько дней <b>прибавить</b> к серии? " if op == "stadd" else "Сколько дней <b>убрать</b> из серии? ") +
+        "Отправь число (1–365). /cancel — отмена")
+
+
+@router.message(S.streak_days, F.text)
+async def streak_amount(message: Message, state: FSMContext):
+    t = message.text.strip()
+    if not t.isdigit() or not 1 <= int(t) <= 365:
+        await message.answer("⚠️ Число от 1 до 365.")
+        return
+    d = await state.get_data()
+    uid = d["uid"]
+    from database import streaks
+    now = streaks.info(uid)["streak"]
+    delta = int(t) if d["sop"] == "stadd" else -int(t)
+    after = max(0, now + delta)
+    await state.update_data(days=int(t))
+    await message.answer(
+        f"{'Прибавить' if delta > 0 else 'Убрать'} <b>{t} дн.</b> пользователю <code>{uid}</code>?\n"
+        f"Серия: {now} → <b>{after}</b> дн.",
+        reply_markup=confirm_kb("god_us_yes"))
+
+
+@router.callback_query(F.data == "god_us_yes", S.streak_days)
+async def streak_confirm(callback: CallbackQuery, state: FSMContext):
+    d = await state.get_data()
+    await state.clear()
+    uid = d["uid"]
+    delta = d["days"] if d["sop"] == "stadd" else -d["days"]
+    from database import streaks
+    new = streaks.adjust(uid, delta)
+    audit(callback, "streak_adjust", f"user:{uid}", f"{delta:+d} дн. → {new}")
+    await callback.answer("Готово")
+    await botpool.notify_user(uid, f"🔥 Твоя серия изменена администратором: <b>{delta:+d} дн.</b>\n"
+                                   f"Сейчас серия: <b>{new}</b> дн.")
+    text, markup = card(uid)
+    await safe_edit(callback.message, text, markup)
+
+
 # ---------- история и рефералы ----------
 
 @router.callback_query(F.data.regexp(r"^god_ua_hist_\d+$"))
@@ -238,6 +287,39 @@ async def hist(callback: CallbackQuery):
         f"🧾 <b>Операции {uid}</b>\n\n" + ("\n".join(
             f"{r['created_at'][5:16]} · <b>{r['amount']:+d}</b> → {r['balance_after']} · "
             f"{esc(r['kind'] or '?')}: {esc((r['reason'] or '')[:45])}" for r in rows) or "Пусто."))
+
+
+@router.callback_query(F.data.regexp(r"^god_ua_pay_\d+$"))
+async def payments(callback: CallbackQuery):
+    """История денег: звёзды (Nexora Pay) и крипта (USDT) — отдельно от NC."""
+    uid = int(callback.data.rsplit("_", 1)[1])
+    from database import paydb
+    try:
+        stars = paydb.list_payments(uid, limit=10)
+    except Exception as error:
+        stars = []
+        print(f"[NEXORA] платежи {uid}: {error}")
+    try:
+        from services import crypto_pay
+        crypto = crypto_pay.user_invoices(uid, 10)
+    except Exception as error:
+        crypto = []
+        print(f"[NEXORA] крипто-счета {uid}: {error}")
+    lines = []
+    for r in stars:
+        when = (r.get("created_at") or "")[5:16]
+        kind = {"nc": "монеты", "vip": "VIP", "support": "поддержка"}.get(r.get("kind"), r.get("kind") or "—")
+        lines.append(f"⭐ {when} · <b>{r['amount']}</b> ⭐ · {kind} · {r.get('status') or '—'}")
+    for r in crypto:
+        when = (r.get("created_at") or "")[5:16]
+        kind = {"nc": "монеты", "vip": "VIP", "support": "поддержка"}.get(r.get("kind"), r.get("kind") or "—")
+        lines.append(f"💎 {when} · <b>{r.get('usd')}</b> {r.get('asset') or 'USDT'} · {kind} · {r.get('status')}")
+    if not lines:
+        lines = ["Платежей нет."]
+    await callback.answer()
+    await callback.message.answer(
+        f"💳 <b>Платежи {uid}</b>\n\n" + "\n".join(lines) +
+        "\n\n<i>Только реальные оплаты. Начисления NC — в «🧾 NC».</i>")
 
 
 @router.callback_query(F.data.regexp(r"^god_ua_refs_\d+$"))

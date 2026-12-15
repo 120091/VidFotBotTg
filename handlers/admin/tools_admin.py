@@ -120,21 +120,30 @@ async def export_file(callback: CallbackQuery):
 
 # ---------- написать пользователю ----------
 
-@router.callback_query(F.data.regexp(r"^god_ua_dm_\d+$"))
+@router.callback_query(F.data.regexp(r"^god_ua_(dm|dma)_\d+$"))
 async def dm_start(callback: CallbackQuery, state: FSMContext):
-    uid = int(callback.data.rsplit("_", 1)[1])
+    parts = callback.data.split("_")
+    mode = parts[2]                      # dm — просто от бота, dma — с подписью «от администрации»
+    uid = int(parts[3])
     await state.set_state(S.dm_text)
-    await state.update_data(uid=uid)
+    await state.update_data(uid=uid, mode=mode)
     await callback.answer()
-    await callback.message.answer(f"✉️ Напиши сообщение для <code>{uid}</code> — бот отправит его от своего имени.\n/cancel — отмена")
+    how = ("так, будто пишет сам бот — без подписи" if mode == "dm"
+           else "с подписью «Сообщение от администрации»")
+    await callback.message.answer(f"✉️ Напиши сообщение для <code>{uid}</code>: бот отправит его {how}.\n"
+                                  f"/cancel — отмена")
 
 
 @router.message(S.dm_text, F.text)
 async def dm_send(message: Message, state: FSMContext):
     d = await state.get_data()
     await state.clear()
-    ok = await botpool.notify_user(d["uid"], f"✉️ <b>Сообщение от администрации</b>\n\n{message.html_text}")
-    audit(message, "dm_user", f"user:{d['uid']}", message.text[:80], "ok" if ok is not False else "не доставлено")
+    text = message.html_text
+    if d.get("mode") == "dma":
+        text = f"✉️ <b>Сообщение от администрации</b>\n\n{text}"
+    ok = await botpool.notify_user(d["uid"], text)
+    audit(message, "dm_user", f"user:{d['uid']}", message.text[:80],
+          "ok" if ok is not False else "не доставлено")
     await message.answer("✅ Отправлено." if ok is not False else "⚠️ Не удалось доставить (пользователь мог остановить бота).")
 
 

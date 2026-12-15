@@ -44,6 +44,7 @@ class S(StatesGroup):
     search = State()
     amount = State()
     vip_days = State()
+    streak_days = State()
     # настройки
     setting = State()
     sticker = State()

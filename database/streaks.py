@@ -61,6 +61,32 @@ def touch(user_id):
             "start": max(1, int(get_setting("streak_start_days") or 3))}
 
 
+def adjust(user_id, delta):
+    """Ручная правка серии админом (только выбранному пользователю).
+
+    Плюс продлевает серию и держит её «живой» (её не обнулит пропуск дня),
+    минус укорачивает; ниже нуля не опускаем. → новое значение серии.
+    """
+    delta = int(delta)
+    today = utcnow().strftime("%Y-%m-%d")
+    with tx() as conn:
+        row = conn.execute("SELECT * FROM user_streak WHERE user_id = ?", (int(user_id),)).fetchone()
+        cur = int(row["streak"] or 0) if row else 0
+        best = int(row["best"] or 0) if row else 0
+        total = int(row["days_total"] or 0) if row else 0
+        new = max(0, cur + delta)
+        best = max(best, new)
+        last_day = today if delta > 0 else (row["last_day"] if row else None)
+        if row:
+            conn.execute("UPDATE user_streak SET streak = ?, best = ?, last_day = ? WHERE user_id = ?",
+                         (new, best, last_day, int(user_id)))
+        else:
+            conn.execute("INSERT INTO user_streak VALUES (?,?,?,?,?)",
+                         (int(user_id), last_day, new, best, total))
+    _SEEN.pop(int(user_id), None)
+    return new
+
+
 def info(user_id):
     """Текущая серия для показа: если вчера не заходил (и сегодня ещё нет) — серия под угрозой, но жива."""
     today = utcnow().strftime("%Y-%m-%d")

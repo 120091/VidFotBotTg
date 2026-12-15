@@ -135,6 +135,14 @@ def get_invoice(invoice_id):
         return dict(r) if r else None
 
 
+def user_invoices(user_id, limit=10):
+    """Последние крипто-счета пользователя — для истории в админ-карточке."""
+    with paydb.pay_conn() as c:
+        rows = c.execute("SELECT * FROM crypto_invoices WHERE user_id = ? "
+                         "ORDER BY created_at DESC LIMIT ?", (int(user_id), int(limit))).fetchall()
+        return [dict(r) for r in rows]
+
+
 def active_invoices(only=None):
     with paydb.pay_conn() as c:
         if only:

@@ -341,6 +341,43 @@ async def _run_job(job: str, mode: str = "set"):
                         "hidden_after": _panel_hidden(primary_bot.id, chat_id)})
         return {"owner": chat_id, "runs": out}
 
+    if job == "usercard":
+        # Админ-карточка пользователя: карточка, кнопки, платежи и крипта — только чтение.
+        await _runtime_ready()
+        _STAGE["name"] = "user card"
+        from config import ADMIN_IDS
+        from handlers.admin.users import card
+        from database import paydb
+        from database import streaks
+
+        if not ADMIN_IDS:
+            return {"error": "ADMIN_IDS is empty"}
+        uid = sorted(ADMIN_IDS)[0]
+        out = {"uid": uid}
+        try:
+            text, markup = card(uid)
+            out["card_chars"] = len(text or "")
+            out["buttons"] = [b.text for row in markup.inline_keyboard for b in row]
+        except Exception as exc:
+            out["card_error"] = f"{type(exc).__name__}: {exc}"
+        try:
+            out["streak"] = streaks.info(uid)
+        except Exception as exc:
+            out["streak_error"] = f"{type(exc).__name__}: {exc}"
+        try:
+            rows = paydb.list_payments(uid, limit=3)
+            out["stars"] = [{"amount": r["amount"], "kind": r.get("kind"),
+                             "status": r.get("status")} for r in rows]
+        except Exception as exc:
+            out["stars_error"] = f"{type(exc).__name__}: {exc}"
+        try:
+            from services import crypto_pay
+            out["crypto"] = [{"usd": r.get("usd"), "status": r.get("status")}
+                             for r in crypto_pay.user_invoices(uid, 3)]
+        except Exception as exc:
+            out["crypto_error"] = f"{type(exc).__name__}: {exc}"
+        return out
+
     if job == "groupmedia":
         # Файл, присланный владельцем прямо в группу-архив, должен сразу попасть в базу.
         # Проверяем цепочку без реальной отправки в группу: бот и сообщение — заглушки.
