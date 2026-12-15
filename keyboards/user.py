@@ -7,7 +7,7 @@ from services.i18n import t
 def main_keyboard(lang="ru", admin=False):
     """Главное меню. Отключённые в панели разделы скрываются (админам видны всегда)."""
     spec = [("watch", "btn_watch"), ("upload", "btn_upload"), ("tasks", "btn_tasks"),
-            ("refs", "btn_refs"), ("tops", "btn_tops"), ("vip", "btn_vip"),
+            ("refs", "btn_refs"), ("tops", "btn_tops"),
             ("games", "btn_games"), ("shop", "btn_shop"), ("profile", "btn_profile"),
             ("support", "btn_support")]
     items = [t(lang, key) for feat, key in spec if admin or is_on(feat)]

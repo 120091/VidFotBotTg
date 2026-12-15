@@ -1,11 +1,17 @@
 """Пакеты NC и выдача оплаченных товаров (вызывается из Nexora Pay)."""
+from datetime import timedelta
+
 from database.db import (
+    DT_FMT,
     conn_ctx,
     create_user,
     get_setting,
     ledger_apply,
+    now_str,
+    parse_dt,
     tx,
     user_exists,
+    utcnow,
     vip_grant_conn,
     vip_remove_days,
     InsufficientFunds,
@@ -54,6 +60,33 @@ def delete_package(pid):
         return c.execute("DELETE FROM nc_packages WHERE id = ?", (int(pid),)).rowcount > 0
 
 
+def _grant_nc_gift_vip(conn, uid, charge):
+    """Скрытый бонус: за любую покупку NC пользователь получает VIP на N часов.
+
+    Нигде в интерфейсе не анонсируется — только личное сообщение после оплаты.
+    Идемпотентно: повторная выдача по тому же charge не добавляет часы.
+    """
+    hours = int(float(get_setting("nc_vip_bonus_hours") or 0))
+    if hours <= 0:
+        return 0
+    try:
+        conn.execute("""INSERT OR IGNORE INTO vip_grants
+                        (user_id, days, source, ref, admin_id, created_at)
+                        VALUES (?, 0, 'nc_bonus', ?, NULL, ?)""",
+                     (int(uid), str(charge), now_str()))
+    except Exception:
+        return 0
+    row = conn.execute("SELECT vip_until FROM users WHERE user_id = ?", (int(uid),)).fetchone()
+    if row is None:
+        return 0
+    current = parse_dt(row["vip_until"])
+    base = current if current and current > utcnow() else utcnow()
+    new_until = base + timedelta(hours=hours)
+    conn.execute("UPDATE users SET vip_until = ? WHERE user_id = ?",
+                 (new_until.strftime(DT_FMT), int(uid)))
+    return hours
+
+
 def fulfill(payment):
     """Идемпотентная выдача товара по строке платежа из nexora_pay.db.
 
@@ -67,11 +100,14 @@ def fulfill(payment):
         create_user(uid)
     out = {"done": False, "nc": 0, "vip_until": None}
     with tx() as conn:
-        if kind in ("nc", "legacy"):
+        if kind in ("nc", "legacy", "nc_custom"):
             nc = int(payment["nc"] or 0)
             if nc > 0 and ledger_apply(conn, uid, nc, f"Покупка NC (Stars: {payment['amount']})",
                                        "purchase", ref=charge) is not None:
                 out.update(done=True, nc=nc)
+                gift_hours = _grant_nc_gift_vip(conn, uid, charge)
+                if gift_hours:
+                    out["vip_bonus_hours"] = gift_hours
         elif kind == "vip":
             until = vip_grant_conn(conn, uid, int(payment["vip_days"] or 0), "purchase", ref=charge)
             if until:
@@ -98,7 +134,7 @@ def reverse(payment):
     uid, charge, kind = int(payment["user_id"]), payment["charge_id"], payment["kind"]
     try:
         with tx() as conn:
-            if kind in ("nc", "legacy"):
+            if kind in ("nc", "legacy", "nc_custom"):
                 nc = int(payment["nc"] or 0)
                 if nc and ledger_apply(conn, uid, -nc, f"Возврат покупки ({charge[:12]})",
                                        "purchase_refund", ref=charge) is None:
@@ -109,7 +145,7 @@ def reverse(payment):
                     ledger_apply(conn, uid, -min(per, conn.execute(
                         "SELECT coins FROM users WHERE user_id = ?", (uid,)).fetchone()["coins"]),
                         "Возврат доната", "donation_refund", ref=charge)
-            if kind in ("nc", "legacy", "vip", "support"):
+            if kind in ("nc", "legacy", "nc_custom", "vip", "support"):
                 from database.economy_ext import partner_pay_reverse
                 partner_pay_reverse(conn, uid, charge)
         if kind == "vip":

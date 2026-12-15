@@ -1,8 +1,8 @@
 """Версия бота и мягкое автообновление меню: без /start у пользователя."""
-VERSION = "6.0"
+VERSION = "6.1"
 CHANGELOG = {
-    "ru": "🆕 Бот обновлён до v{v}!\n\n• 🔥 серии входа и награды\n• 🎮 10 игр на монеты\n• 🎁 подарки и избранное\n• 🤖 свои боты-зеркала\n\nМеню уже обновлено — ничего нажимать не нужно.",
-    "en": "🆕 Bot updated to v{v}!\n\n• 🔥 login streaks\n• 🎮 10 coin games\n• 🎁 gifts & favorites\n• 🤖 your own mirror bots\n\nYour menu is already refreshed — nothing to press.",
+    "ru": "🆕 Бот обновлён до v{v}!\n\n• 💎 оплата криптой (USDT) прямо в боте: монеты, VIP, поддержка\n• ✏️ своя сумма пополнения — вводишь сколько NC нужно\n• 💎 VIP: неделя, 3, 6, 12 месяцев и навсегда\n• 🎁 VIP теперь только в магазине — кнопка с главного меню убрана\n\nМеню уже обновлено — ничего нажимать не нужно.",
+    "en": "🆕 Bot updated to v{v}!\n\n• 💎 USDT payments inside the bot: coins, VIP, support\n• ✏️ pick your own top-up amount\n• 💎 VIP: 1 week, 3, 6, 12 months and lifetime\n• 🎁 VIP now lives in the shop only\n\nYour menu is already refreshed — nothing to press.",
 }
 
 

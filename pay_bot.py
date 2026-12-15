@@ -123,6 +123,10 @@ CTX = {
         "crypto_err": "⚠️ Не удалось создать счёт в крипте. Попробуй позже или оплати звёздами.",
         "crypto_off": "Крипта пока не подключена.",
         "crypto_custom": "💎 Своя сумма в USDT",
+        "paid_vip_gift": "🎁 Бонус: VIP на {hours} ч. уже активен — приятного просмотра!",
+        "paid_vip_life": "💎 <b>VIP навсегда активирован.</b> Поздравляем — это максимальный уровень.",
+        "inv_vip_life_t": "💎 VIP навсегда",
+        "what_vip_life": "🎁 Что получаешь: VIP навсегда",
         "crypto_ask_usd": "Введи сумму в USDT от {min} до {max} (например 5 или 2.5):",
         "crypto_bad_usd": "⚠️ Введи число от {min} до {max}.",
         "vip_expired": "⌛ <b>У вас закончился VIP.</b>\nПродлить можно в разделе 💎 VIP. Монеты и всё остальное при этом сохраняются.",
@@ -141,6 +145,10 @@ CTX = {
         "crypto_err": "⚠️ Could not create a crypto invoice. Try later or pay with Stars.",
         "crypto_off": "Crypto payments are not enabled yet.",
         "crypto_custom": "💎 Custom amount in USDT",
+        "paid_vip_gift": "🎁 Bonus: VIP for {hours} h is active — enjoy!",
+        "paid_vip_life": "💎 <b>Lifetime VIP activated.</b> Congratulations — top level.",
+        "inv_vip_life_t": "💎 Lifetime VIP",
+        "what_vip_life": "🎁 You get: lifetime VIP",
         "crypto_ask_usd": "Enter an amount in USDT from {min} to {max} (for example 5 or 2.5):",
         "crypto_bad_usd": "⚠️ Enter a number from {min} to {max}.",
         "vip_expired": "⌛ <b>Your VIP has expired.</b>\nYou can renew it in 💎 VIP. Your coins and everything else are kept.",
@@ -187,6 +195,13 @@ async def send_nc_invoice(chat_id, uid, pkg):
         chat_id, title=tx(uid, "inv_nc_t", nc=pkg["nc"]), description=tx(uid, "inv_nc_d", nc=pkg["nc"]),
         payload=f"nc:{pkg['id']}:{pkg['nc']}:{pkg['stars']}", provider_token="", currency="XTR",
         prices=[LabeledPrice(label=f"{pkg['nc']} NC", amount=int(pkg["stars"]))])
+
+
+async def send_nc_custom_invoice(chat_id, uid, nc, stars):
+    await bot.send_invoice(
+        chat_id, title=tx(uid, "inv_nc_t", nc=nc), description=tx(uid, "inv_nc_d", nc=nc),
+        payload=f"ncc:{nc}:{stars}", provider_token="", currency="XTR",
+        prices=[LabeledPrice(label=f"{nc} NC", amount=int(stars))])
 
 
 async def send_vip_invoice(chat_id, uid, plan=None):
@@ -271,6 +286,21 @@ async def start(message: Message, state: FSMContext):
                 await send_nc_invoice(message.chat.id, uid, pkg)
             return
         await message.answer(tx(uid, "bad_item"))
+    elif payload.startswith("ncc_") and payload[4:].isdigit():
+        nc = int(payload[4:])
+        pk = shop.list_packages(active_only=True)
+        total_nc = sum(int(p["nc"]) for p in pk)
+        total_st = sum(int(p["stars"]) for p in pk)
+        rate = (total_nc / total_st) if total_st else 2.5
+        stars = max(1, round(nc / rate))
+        if 1 <= nc <= 1000000:
+            if crypto_pay.enabled():
+                await send_picker(message, uid, f"🪙 {nc} NC", stars,
+                                  f"ncs_{nc}_{stars}", f"ncc2_{nc}_{stars}", bonus_nc_line=nc)
+            else:
+                await send_nc_custom_invoice(message.chat.id, uid, nc, stars)
+            return
+        await message.answer(tx(uid, "bad_item"))
     elif payload.startswith("app_"):
         _, _, rest = payload.partition("_")
         key, _, item_id = rest.partition("_")
@@ -280,6 +310,17 @@ async def start(message: Message, state: FSMContext):
                 message.chat.id, title=item["title"][:32], description=f"{app['title']}: {item['title']}"[:255],
                 payload=f"app:{app['app_key']}:{item['item_id']}:{item['stars']}", provider_token="",
                 currency="XTR", prices=[LabeledPrice(label=item["title"][:30], amount=int(item["stars"]))])
+            return
+        await message.answer(tx(uid, "bad_item"))
+    elif payload.startswith("vp_") and payload[3:].isdigit():
+        from services import plans as _plans
+        plan = _plans.by_days(int(payload[3:]))
+        if plan:
+            if crypto_pay.enabled():
+                await send_picker(message, uid, tx(uid, "what_vip", days=plan["days"]), plan["stars"],
+                                  f"bsv_{plan['days']}", f"crv_{plan['days']}")
+            else:
+                await send_vip_invoice(message.chat.id, uid, plan)
             return
         await message.answer(tx(uid, "bad_item"))
     elif payload == "vip":
@@ -421,6 +462,39 @@ async def buy_vip_crypto(callback: CallbackQuery):
     plan = plans.by_days(int(callback.data[4:]))
     if purchases_on() and plan:
         await send_crypto(callback.message.chat.id, uid, "vip", plan=plan)
+
+
+@dp.callback_query(F.data.regexp(r"^ncs_\d+_\d+$"))
+async def buy_nc_custom_stars(callback: CallbackQuery):
+    """Своя сумма NC → счёт в звёздах."""
+    await callback.answer()
+    _, nc, stars = callback.data.split("_")
+    if purchases_on():
+        await send_nc_custom_invoice(callback.message.chat.id, callback.from_user.id,
+                                     int(nc), int(stars))
+
+
+@dp.callback_query(F.data.regexp(r"^ncc2_\d+_\d+$"))
+async def buy_nc_custom_crypto(callback: CallbackQuery):
+    """Своя сумма NC → счёт в USDT (деньги владельцу)."""
+    await callback.answer()
+    uid = callback.from_user.id
+    _, nc, stars = callback.data.split("_")
+    nc, stars = int(nc), int(stars)
+    if not (purchases_on() and crypto_pay.enabled()):
+        return
+    usd = crypto_pay.usd_for_stars(stars)
+    bonus = crypto_pay.bonus_nc(nc)
+    try:
+        inv = await crypto_pay.create_invoice(uid, "nc_custom", None, bonus, 0, stars, usd,
+                                              tx(uid, "inv_nc_t", nc=bonus))
+    except Exception as e:
+        traceback.print_exc()
+        return await callback.message.answer(tx(uid, "crypto_err") + f"\n<i>{type(e).__name__}</i>")
+    await callback.message.answer(
+        tx(uid, "crypto_made", usd=inv["usd"], asset=inv["asset"], what=_what(uid, "nc", nc=bonus)),
+        reply_markup=kbd([[(tx(uid, "crypto_pay_btn"), inv["url"])],
+                          [(tx(uid, "crypto_check_btn"), f"cbchk_{inv['invoice_id']}")]]))
 
 
 @dp.callback_query(F.data == "buy_vip")
@@ -566,6 +640,8 @@ def parse_payload(payload):
     """Возвращает (kind, item_id, nc, vip_days, stars) или None."""
     try:
         p = payload.split(":")
+        if p[0] == "ncc" and len(p) == 3:
+            return "nc_custom", None, int(p[1]), 0, int(p[2])
         if p[0] == "nc" and len(p) == 4:
             return "nc", int(p[1]), int(p[2]), 0, int(p[3])
         if p[0] == "vip" and len(p) == 3:
@@ -586,6 +662,8 @@ def validate_item(parsed, total):
     kind, item_id, nc, days, stars = parsed
     if stars != total:
         return False
+    if kind == "nc_custom":
+        return 1 <= stars <= 1000000 and nc > 0
     if kind == "nc":
         pkg = shop.get_package(item_id)
         return bool(pkg and pkg["active"] and pkg["nc"] == nc and pkg["stars"] == stars)
@@ -652,8 +730,8 @@ async def notify_owners(text):
 
 
 def describe_item(kind, nc, days, stars, res):
-    if kind == "nc":
-        return f"🪙 Пакет монет: <b>{nc} NC</b>"
+    if kind in ("nc", "nc_custom", "legacy"):
+        return f"🪙 Монеты: <b>{nc} NC</b>"
     if kind == "vip":
         return f"💎 VIP на <b>{days} дн.</b>"
     got = f" · бонус {res['nc']} NC" if res and res.get("nc") else ""
@@ -705,13 +783,7 @@ async def paid(message: Message):
             f"🛒 {esc_(item.get('title', item_id))}\n⭐ <b>{sp.total_amount} Stars</b>\n"
             f"🧾 <code>{sp.telegram_payment_charge_id}</code>")
         return
-    if kind == "nc":
-        text = tx(uid, "paid_nc", nc=res["nc"])
-    elif kind == "vip":
-        text = tx(uid, "paid_vip", until=res["vip_until"].strftime("%d.%m.%Y %H:%M UTC") if res["vip_until"] else "—")
-    else:
-        text = tx(uid, "paid_don", bonus=tx(uid, "paid_bonus", nc=res["nc"]) if res["nc"] else "")
-    await message.answer(text)
+    await message.answer(delivery_text(uid, {"kind": kind, "vip_days": days}, res))
     if main_bot is not None:
         await send_sticker(main_bot, uid, "vip" if kind == "vip" else "purchase")
     await notify_owners(
@@ -735,10 +807,34 @@ async def send_picker(target, uid, title, stars, stars_cb, crypto_cb, bonus_nc_l
     await target.answer(text, reply_markup=kbd(rows))
 
 
+def delivery_text(uid, row, res):
+    """Текст «что выдано» после оплаты: Stars и USDT используют один и тот же."""
+    from services import plans as _plans
+    kind = (row or {}).get("kind")
+    nc_out = res.get("nc")
+    if kind in ("nc", "nc_custom", "legacy"):
+        text = tx(uid, "paid_nc", nc=nc_out)
+    elif kind == "vip":
+        if _plans.is_lifetime(_plans.by_days(int((row or {}).get("vip_days") or 0))):
+            text = tx(uid, "paid_vip_life")
+        else:
+            text = tx(uid, "paid_vip", until=res["vip_until"].strftime("%d.%m.%Y %H:%M UTC")
+                      if res.get("vip_until") else "—")
+    else:
+        text = tx(uid, "paid_don", bonus=tx(uid, "paid_bonus", nc=nc_out) if nc_out else "")
+    gift = int(res.get("vip_bonus_hours") or 0)
+    if gift:
+        text += "\n" + tx(uid, "paid_vip_gift", hours=gift)
+    return text
+
+
 def _what(uid, kind, nc=0, days=0):
     if kind == "nc":
         return tx(uid, "what_nc", nc=nc)
     if kind == "vip":
+        from services import plans as _plans
+        if _plans.is_lifetime(_plans.by_days(int(days or 0))):
+            return tx(uid, "what_vip_life")
         return tx(uid, "what_vip", days=days)
     return tx(uid, "what_don")
 
@@ -756,10 +852,11 @@ async def send_crypto(chat_id, uid, kind, *, pkg=None, plan=None, stars=None, us
         item_id = int(pkg["id"])
         title = tx(uid, "inv_nc_t", nc=nc)
     elif kind == "vip":
+        from services import plans as _plans
         stars_eq = int(plan["stars"])
-        usd_v = crypto_pay.usd_for_stars(stars_eq)
+        usd_v = float(plan.get("usd") or crypto_pay.usd_for_stars(stars_eq))
         days = int(plan["days"])
-        title = tx(uid, "inv_vip_t", days=days)
+        title = tx(uid, "inv_vip_life_t") if _plans.is_lifetime(plan) else tx(uid, "inv_vip_t", days=days)
     else:
         if usd is not None:
             usd_v = float(usd)
@@ -793,12 +890,7 @@ async def crypto_paid(row):
     res = await deliver(payment)
     if res is None:
         raise RuntimeError(f"выдача {charge} не завершилась")
-    if row["kind"] == "nc":
-        text = tx(uid, "paid_nc", nc=res["nc"])
-    elif row["kind"] == "vip":
-        text = tx(uid, "paid_vip", until=res["vip_until"].strftime("%d.%m.%Y %H:%M UTC") if res["vip_until"] else "—")
-    else:
-        text = tx(uid, "paid_don", bonus=tx(uid, "paid_bonus", nc=res["nc"]) if res["nc"] else "")
+    text = delivery_text(uid, row, res)
     await tell_user(uid, tx(uid, "crypto_paid_ok", usd=row["usd"], asset=crypto_pay.asset()) + "\n" + text)
     await notify_owners(
         "💎 <b>Оплата криптой</b>\n\n"

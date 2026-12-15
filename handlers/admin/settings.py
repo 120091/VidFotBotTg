@@ -130,6 +130,10 @@ SECTIONS = {
     ]),
     "payments": ("💳 Платежи", [
         ("donation_min", "❤️ Мин. донат (Stars)", F_INT),
+        ("nc_vip_bonus_hours", "🎁 VIP-часы в подарок за покупку NC (скрыто от юзеров)", F_INT),
+        ("nc_custom_enabled", "✏️ Своя сумма пополнения NC", F_BOOL),
+        ("vip_lifetime_stars", "♾ VIP навсегда — цена в ⭐", F_INT),
+        ("vip_lifetime_usd", "♾ VIP навсегда — цена в USDT", F_FLOAT),
         ("crypto_enabled", "💎 Крипта (USDT) в Pay: 1 — вкл, 0 — выкл", F_INT),
         ("crypto_usd_per_star", "💱 USD за 1 ⭐ (цена в крипте)", F_FLOAT),
         ("crypto_bonus_pct", "🎁 Бонус NC за крипту, %", F_INT),

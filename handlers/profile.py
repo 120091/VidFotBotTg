@@ -69,8 +69,11 @@ async def render_profile(bot, lang, user):
     cs = get_user_content_stats(uid)
     vip = vip_info(uid)
     if vip["active"]:
+        from services import plans as _plans
         fv = free_views_status(uid)
-        vip_line = t(lang, "vip_line_on", until=fmt_dt(vip["until"]), free=fv["photos_left"])
+        vip_line = t(lang, "vip_line_life", free=fv["photos_left"]) \
+            if _plans.is_lifetime_dt(vip["until"]) \
+            else t(lang, "vip_line_on", until=fmt_dt(vip["until"]), free=fv["photos_left"])
     else:
         vip_line = t(lang, "vip_line_off")
     level, cur, need = level_info(u.get("xp", 0))

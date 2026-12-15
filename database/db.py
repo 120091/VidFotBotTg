@@ -231,6 +231,10 @@ DEFAULT_SETTINGS = {
     # платежи
     "donation_min": 1,
     "donation_max": 100000,
+    "nc_vip_bonus_hours": 5,       # VIP в подарок за любую покупку NC (скрытый бонус)
+    "nc_custom_enabled": 1,        # своя сумма пополнения NC
+    "vip_lifetime_stars": 6666,    # VIP «навсегда»: цена в звёздах
+    "vip_lifetime_usd": 666,       # VIP «навсегда»: цена в USDT
     "crypto_enabled": 0,           # крипта (USDT) в Nexora Pay: 1 — включено
     "crypto_asset": "USDT",
     "crypto_usd_per_star": 0.02,   # сколько $ стоит 1 ⭐ для расчёта крипто-цен

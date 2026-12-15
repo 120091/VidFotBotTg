@@ -1,11 +1,13 @@
 """VIP, покупка NC и поддержка проекта. Оплата — в боте Nexora Pay."""
 from aiogram import F, Router
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from config import PAY_BOT_USERNAME
 from database.content import free_views_status
 from database.db import conn_ctx, get_setting, vip_info
-from database.shop import list_packages
+from database.shop import get_package, list_packages
 from database.social import get_user_rank
 from handlers.common import fmt_dt, kb, menu_btn
 from services.i18n import t
@@ -23,6 +25,15 @@ def pay_link(payload):
     return f"https://t.me/{PAY_BOT_USERNAME}?start={payload}"
 
 
+def vip_status_text(lang, info):
+    """«VIP активен до …», «VIP навсегда» или «VIP не активен»."""
+    from services import plans
+    if info["active"] and plans.is_lifetime_dt(info["until"]):
+        return t(lang, "vip_status_life")
+    return t(lang, "vip_status_on", until=fmt_dt(info["until"])) if info["active"] \
+        else t(lang, "vip_status_off")
+
+
 async def send_buy_page(message, uid, lang):
     from database.db import get_balance
     if not get_setting("purchases_enabled"):
@@ -37,12 +48,12 @@ async def send_buy_page(message, uid, lang):
 def shop_view(uid, lang):
     from database.db import get_balance
     info = vip_info(uid)
-    vip = t(lang, "shop_vip_on", until=fmt_dt(info["until"])) if info["active"] else t(lang, "shop_vip_off")
+    vip = vip_status_text(lang, info)
     rows = []
     if get_setting("purchases_enabled"):
         rows.append([(t(lang, "btn_shop_nc"), "shop_nc")])
         rows.append([(t(lang, "btn_shop_vip", days=get_setting("vip_days"),
-                        stars=get_setting("vip_price_stars")), pay_link("vip"))])
+                        stars=get_setting("vip_price_stars")), "shop_vip")])
     from services.features import is_on
     if is_on("donate"):      # «Поддержать проект» теперь живёт в магазине, а не на нижней панели
         rows.append([(t(lang, "btn_shop_donate"), pay_link("donate"))])
@@ -66,7 +77,9 @@ async def shop_nc(callback: CallbackQuery, lang: str):
         await callback.message.answer(t(lang, "buy_off"))
         return
     pk = list_packages(True)
-    rows = [[(t(lang, "btn_pkg", nc=p["nc"], stars=p["stars"]), pay_link(f"pkg_{p['id']}"))] for p in pk]
+    rows = [[(t(lang, "btn_pkg", nc=p["nc"], stars=p["stars"]), f"pk_{p['id']}")] for p in pk]
+    if pk and int(get_setting("nc_custom_enabled") or 0):
+        rows.append([("✏️ Своя сумма NC", "shop_nc_custom")])
     rows.append([(t(lang, "btn_back"), "shop_home")])
     await safe_edit(callback.message, t(lang, "shop_nc_page", balance=get_balance(callback.from_user.id))
                     if pk else t(lang, "shop_nc_empty"), kb(rows))
@@ -98,32 +111,55 @@ async def donate(message: Message, lang: str, state):
 @router.message(menu_btn("btn_vip"))
 async def vip(message: Message, lang: str, state):
     await state.clear()
-    uid = message.from_user.id
+    text, markup = vip_view(message.from_user.id, lang)
+    await message.answer(text, reply_markup=markup)
+
+
+@router.callback_query(F.data == "shop_vip")
+async def shop_vip(callback: CallbackQuery, lang: str):
+    from handlers.common import safe_edit
+    await callback.answer()
+    text, markup = vip_view(callback.from_user.id, lang)
+    await safe_edit(callback.message, text, markup)
+
+
+def vip_view(uid, lang):
+    """Тарифы VIP: неделя/1/3/6/12 мес. и «навсегда», каждая — звёздами или криптой."""
+    from services import crypto_pay, plans
     info = vip_info(uid)
-    status = t(lang, "vip_status_on", until=fmt_dt(info["until"])) if info["active"] \
-        else t(lang, "vip_status_off")
+    status = vip_status_text(lang, info)
     top = ""
     if get_setting("top_vip_enabled"):
         top = t(lang, "vip_top_note", n=get_setting("top_vip_count"),
                 period=t(lang, "period_month" if get_setting("top_vip_period") == "month"
                          else "period_week").lower(), days=get_setting("top_vip_days"))
-    from services import plans
-    stars = int(get_setting("vip_price_stars"))
+    names = plans.NAMES.get(lang, plans.NAMES["ru"])
+    crypto = crypto_pay.enabled()
+    ps = plans.plans()
     price_list = "\n".join(
-        f"• {plans.NAMES.get(lang, plans.NAMES['ru'])[p['key']]} — {plans.price_line(p)}"
-        + (f" <i>-{p['off']}%</i>" if p["off"] else "") for p in plans.plans())
+        f"• {names[p['key']]} — {plans.price_line(p)}"
+        + (f" <i>-{p['off']}%</i>" if p["off"] else "")
+        + (f" · {float(p['usd']):g} USDT" if p.get("usd") else "") for p in ps)
     rows = []
     if get_setting("purchases_enabled"):
-        rows.append([(t(lang, "btn_vip_buy", stars=stars), pay_link("vip"))])
+        for p in ps:
+            label = f"⭐ {names[p['key']]} — {p['stars']} ⭐"
+            rows.append([(label, pay_link(f"vp_{p['days']}"))])
+            if crypto:
+                usd = float(p.get("usd") or crypto_pay.usd_for_stars(p["stars"]))
+                rows.append([(f"💎 {names[p['key']]} — {usd:g} USDT", f"cvp_{p['days']}")])
     if info["active"]:
         rows.append([(t(lang, "btn_vip_stats"), "vip_stats")])
-    await message.answer(
-        t(lang, "vip_page", status=status, free=get_setting("vip_free_photos_day"),
-          mc=f"{float(get_setting('vip_mult_content')):g}",
-          mr=f"{float(get_setting('vip_mult_referral')):g}",
-          ma=f"{float(get_setting('vip_mult_activity')):g}",
-          stars=stars, days=get_setting("vip_days"), top=top) + "\n\n" + price_list,
-        reply_markup=kb(rows) if rows else None)
+    rows.append([("« Назад", "shop_home")])
+    text = (t(lang, "vip_page", status=status, free=get_setting("vip_free_photos_day"),
+              mc=f"{float(get_setting('vip_mult_content')):g}",
+              mr=f"{float(get_setting('vip_mult_referral')):g}",
+              ma=f"{float(get_setting('vip_mult_activity')):g}",
+              stars=int(get_setting("vip_price_stars")), days=get_setting("vip_days"), top=top)
+            + "\n\n" + price_list
+            + "\n\n<i>VIP «Навсегда» действует, пока ты соблюдаешь правила бота: без спама, "
+              "обмана и попыток взлома. При их нарушении владелец может снять статус.</i>")
+    return text, (kb(rows) if rows else None)
 
 
 @router.callback_query(F.data == "vip_stats")
@@ -145,3 +181,190 @@ async def vip_stats(callback: CallbackQuery, lang: str):
     await callback.message.answer(t(
         lang, "vip_stats", earned=r["earned"], spent=r["spent"], refs=r["refs"],
         fp=fv["photos_left"], fv=fv["videos_left"], rank=f"{rank} ({total})" if rank else "—"))
+
+
+# ---------- оплата криптой (USDT) прямо в основном боте ----------
+# Деньги приходят владельцу бота/зеркала (кошелёк CryptoBot владельца), товар выдаётся
+# тем же кодом, что и в Nexora Pay: shop.fulfill по счёту Crypto Pay.
+
+
+class NCBuy(StatesGroup):
+    amount = State()
+
+
+def _crypto_on():
+    from services import crypto_pay
+    return bool(crypto_pay.enabled())
+
+
+def nc_rate():
+    """Сколько NC за 1 ⭐ по текущим пакетам — чтобы считать свою сумму честно."""
+    pk = list_packages(True)
+    nc = sum(int(p["nc"]) for p in pk)
+    st = sum(int(p["stars"]) for p in pk)
+    return (nc / st) if st else 2.5
+
+
+def stars_for_nc(nc):
+    return max(1, round(int(nc) / nc_rate()))
+
+
+def usd_for_nc(nc):
+    from services import crypto_pay
+    return crypto_pay.usd_for_stars(stars_for_nc(nc))
+
+
+async def _crypto_invoice(message, uid, title, stars, *, kind="nc", nc=0, item_id=None, vip_days=0):
+    from services import crypto_pay
+    if not crypto_pay.enabled():
+        await message.answer("💎 Оплата криптой сейчас недоступна — воспользуйся звёздами.")
+        return
+    usd = crypto_pay.usd_for_stars(stars)
+    try:
+        inv = await crypto_pay.create_invoice(uid, kind, item_id, nc, vip_days, stars, usd, title)
+    except Exception as exc:                       # сеть/токен — показываем причину
+        await message.answer(f"⚠️ Не удалось создать счёт: {type(exc).__name__}. Попробуй позже.")
+        return
+    await message.answer(
+        f"💎 <b>Счёт на {inv['usd']} {inv['asset']}</b>\n{title}\n\n"
+        "Нажми «Оплатить» — откроется @CryptoBot, выбери монету и подтверди.\n"
+        "Счёт живёт час; после оплаты нажми «Проверить оплату».",
+        reply_markup=kb([[(f"💳 Оплатить {inv['usd']} {inv['asset']}", inv["url"])],
+                        [("🔄 Проверить оплату", f"mcchk_{inv['invoice_id']}")],
+                        [("« Назад", "shop_home")]]))
+
+
+@router.callback_query(F.data.startswith("pk_"))
+async def pick_package(callback: CallbackQuery, lang: str):
+    from services import crypto_pay
+    uid = callback.from_user.id
+    await callback.answer()
+    try:
+        pkg = get_package(int(callback.data[3:]))
+    except (TypeError, ValueError):
+        pkg = None
+    if not pkg or not pkg["active"]:
+        await callback.message.answer("Этот пакет больше недоступен.")
+        return
+    usd = crypto_pay.usd_for_stars(pkg["stars"])
+    bonus = crypto_pay.bonus_nc(pkg["nc"]) if _crypto_on() else pkg["nc"]
+    text = (f"🪙 <b>{pkg['nc']} NC</b>\n\n"
+            f"⭐ Звёздами: <b>{pkg['stars']} ⭐</b>\n"
+            f"💎 Криптой: <b>{usd:.2f} USDT</b>")
+    if _crypto_on() and bonus > pkg["nc"]:
+        text += f"\n<i>криптой начислим {bonus} NC</i>"
+    rows = [[(f"⭐ Оплатить {pkg['stars']} ⭐", pay_link(f"pkg_{pkg['id']}"))]]
+    if _crypto_on():
+        rows.append([(f"💎 Оплатить {usd:.2f} USDT", f"cpay_{pkg['id']}")])
+    rows.append([("« Назад", "shop_nc")])
+    await callback.message.answer(text, reply_markup=kb(rows))
+
+
+@router.callback_query(F.data.startswith("cpay_"))
+async def crypto_package(callback: CallbackQuery, lang: str):
+    from services import crypto_pay
+    await callback.answer()
+    try:
+        pkg = get_package(int(callback.data[5:]))
+    except (TypeError, ValueError):
+        pkg = None
+    if not pkg or not pkg["active"]:
+        await callback.message.answer("Этот пакет больше недоступен.")
+        return
+    await _crypto_invoice(callback.message, callback.from_user.id,
+                          f"{pkg['nc']} NC", pkg["stars"], nc=crypto_pay.bonus_nc(pkg["nc"]),
+                          item_id=pkg["id"])
+
+
+@router.callback_query(F.data == "shop_nc_custom")
+async def nc_custom_start(callback: CallbackQuery, lang: str, state: FSMContext):
+    await callback.answer()
+    await state.set_state(NCBuy.amount)
+    await callback.message.answer(
+        "✏️ <b>Своя сумма</b>\n\nНапиши числом, сколько NC хочешь получить — например <code>666</code>.\n"
+        f"Курс: 1 ⭐ ≈ {nc_rate():.1f} NC.")
+
+
+@router.message(NCBuy.amount, F.text, ~F.text.startswith("/"))
+async def nc_custom_amount(message: Message, lang: str, state: FSMContext):
+    raw = (message.text or "").strip().replace(" ", "").replace(",", "")
+    if not raw.isdigit() or not (1 <= int(raw) <= 1000000):
+        await message.answer("Нужно целое число от 1 до 1 000 000 NC. Попробуй ещё раз.")
+        return
+    await state.clear()
+    uid = message.from_user.id
+    nc = int(raw)
+    stars = stars_for_nc(nc)
+    usd = usd_for_nc(nc)
+    rows = [[(f"⭐ Оплатить {stars} ⭐", pay_link(f"ncc_{nc}"))]]
+    if _crypto_on():
+        rows.append([(f"💎 Оплатить {usd:.2f} USDT", f"cpn_{nc}")])
+    rows.append([("« Назад", "shop_home")])
+    await message.answer(
+        f"🪙 <b>{nc} NC</b>\n\n⭐ Звёздами: <b>{stars} ⭐</b>\n💎 Криптой: <b>{usd:.2f} USDT</b>",
+        reply_markup=kb(rows))
+
+
+@router.callback_query(F.data.startswith("cpn_"))
+async def crypto_custom(callback: CallbackQuery, lang: str):
+    from services import crypto_pay
+    await callback.answer()
+    try:
+        nc = int(callback.data[4:])
+    except ValueError:
+        return
+    if not (1 <= nc <= 1000000):
+        return
+    await _crypto_invoice(callback.message, callback.from_user.id, f"{nc} NC", stars_for_nc(nc),
+                          nc=crypto_pay.bonus_nc(nc))
+
+
+@router.callback_query(F.data.startswith("cvp_"))
+async def crypto_vip_plan(callback: CallbackQuery, lang: str):
+    from services import crypto_pay, plans
+    await callback.answer()
+    try:
+        plan = plans.by_days(int(callback.data[4:]))
+    except ValueError:
+        plan = None
+    if not plan:
+        await callback.message.answer("Тариф временно недоступен.")
+        return
+    title = "💎 VIP навсегда" if plans.is_lifetime(plan) else f"💎 VIP {plan['days']} дн."
+    await _crypto_invoice(callback.message, callback.from_user.id, title, plan["stars"],
+                          kind="vip", vip_days=plan["days"])
+
+
+@router.callback_query(F.data == "cvip")
+async def crypto_vip(callback: CallbackQuery, lang: str):
+    from services import crypto_pay, plans
+    await callback.answer()
+    plan = plans.by_days(int(get_setting("vip_days") or 30)) or plans.by_days(30)
+    if not plan:
+        await callback.message.answer("Тариф временно недоступен.")
+        return
+    title = "💎 VIP навсегда" if plans.is_lifetime(plan) else f"💎 VIP {plan['days']} дн."
+    await _crypto_invoice(callback.message, callback.from_user.id, title, plan["stars"],
+                          kind="vip", vip_days=plan["days"])
+
+
+@router.callback_query(F.data.startswith("mcchk_"))
+async def crypto_check(callback: CallbackQuery, lang: str):
+    from services import crypto_pay
+    uid = callback.from_user.id
+    inv_id = callback.data[6:]
+    await callback.answer("Проверяю…")
+    try:
+        import pay_bot
+        await crypto_pay.poll_once(pay_bot.crypto_paid, only=uid)
+    except Exception:
+        pass
+    row = crypto_pay.get_invoice(inv_id) or {}
+    status = row.get("status")
+    if status == "paid":
+        await callback.message.answer("✅ Оплата получена — товар выдан, чек пришёл отдельным сообщением.")
+    elif status == "expired":
+        await callback.message.answer("⌛ Счёт истёк. Создай новый — цена та же.")
+    else:
+        await callback.message.answer("Оплату пока не вижу. Если только что оплатил — подожди минуту "
+                                      "и нажми «Проверить оплату» ещё раз.")
