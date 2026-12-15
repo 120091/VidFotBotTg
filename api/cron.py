@@ -339,21 +339,7 @@ async def _run_job(job: str, mode: str = "set"):
             from handlers.start import _panel_hidden
             out.append({"run": run, "result": result,
                         "hidden_after": _panel_hidden(primary_bot.id, chat_id)})
-        from database import ui_state as _uis
-        dbg = {}
-        try:
-            _uis.set_msg(int(primary_bot.id), int(chat_id), "probe", 7)
-            dbg["probe_get"] = _uis.get_msg(int(primary_bot.id), int(chat_id), "probe")
-        except Exception as exc:
-            dbg["probe_error"] = f"{type(exc).__name__}: {exc}"
-        try:
-            from database.db import conn_ctx as _cc
-            with _cc() as c:
-                dbg["rows"] = [dict(r) for r in c.execute(
-                    "SELECT bot_id, user_id, kind, message_id FROM bot_ui_state LIMIT 10")]
-        except Exception as exc:
-            dbg["rows_error"] = f"{type(exc).__name__}: {exc}"
-        return {"owner": chat_id, "runs": out, "debug": dbg}
+        return {"owner": chat_id, "runs": out}
 
     if job == "shop":
         # Проверка магазина без побочных эффектов: тарифы VIP, панель меню,
