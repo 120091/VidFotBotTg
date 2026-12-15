@@ -1,7 +1,7 @@
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove
+from aiogram.types import CallbackQuery, Message
 
 from config import ADMIN_IDS
 from database.db import create_user, get_setting, get_user, guess_lang, set_lang, SUPPORTED_LANGS
@@ -87,12 +87,11 @@ async def send_home(message, u, lang, admin):
 
 
 async def _show_panel(target, lang, admin, edit=False):
-    """Возвращает нижнюю панель (reply-клавиатуру)."""
-    text = "⚡ " + t(lang, "menu_quick") + "\n\n<i>Панель вернулась. Спрятать — кнопка ниже.</i>"
+    """Устанавливает нативную reply-клавиатуру — её сворачивает/разворачивает сам Telegram."""
+    text = "☰ Панель управления доступна под полем ввода."
     if edit:
         try:
-            await target.edit_text(text, reply_markup=main_keyboard(lang, admin))
-            return
+            await target.edit_text(text)
         except Exception:
             pass
     await target.answer(text, reply_markup=main_keyboard(lang, admin))
@@ -104,39 +103,16 @@ def _cur_bot_id():
     return int(botpool.CURRENT_BOT.get() or 0)
 
 
-def _panel_hidden(bot_id, user_id):
-    from database import ui_state
-    try:
-        return ui_state.get_msg(bot_id, user_id, "panel") == 1
-    except Exception:
-        return False
-
-
 def _set_panel(bot_id, user_id, hidden):
-    from database import ui_state
-    try:
-        ui_state.set_msg(bot_id, user_id, "panel", 1 if hidden else 0)
-    except Exception:
-        pass
-
-
-async def _hide_panel(target, bot_id, user_id):
-    """Прячет нижнюю панель."""
-    _set_panel(bot_id, user_id, True)
-    await target.answer("🙈 Панель убрана. Вернуть — кнопка «☰ Меню» рядом с полем ввода "
-                        "или команда /menu.", reply_markup=ReplyKeyboardRemove())
-    await target.answer("☰ Меню", reply_markup=kb([[("☰ Показать меню", "ui_show")]]))
+    # Оставлено для совместимости с местами вызова; сворачиванием управляет Telegram-клиент.
+    return None
 
 
 @router.message(Command("menu"))
 async def toggle_panel(message: Message, lang: str, state: FSMContext, bot):
-    """☰ Меню из кнопки Telegram рядом с полем ввода: панель появляется и убирается."""
+    """Команда меню повторно показывает клавиатуру; закрытие/открытие — нативной кнопкой Telegram."""
     await state.clear()
-    if _panel_hidden(bot.id, message.from_user.id):
-        await _show_panel(message, lang, is_admin(message.from_user.id))
-        _set_panel(bot.id, message.from_user.id, False)
-    else:
-        await _hide_panel(message, bot.id, message.from_user.id)
+    await _show_panel(message, lang, is_admin(message.from_user.id))
 
 
 @router.callback_query(F.data == "ui_show")
@@ -147,9 +123,8 @@ async def show_panel_cb(callback: CallbackQuery, lang: str, bot):
 
 
 @router.callback_query(F.data == "ui_hide")
-async def hide_panel_cb(callback: CallbackQuery, lang: str, bot):
-    await callback.answer()
-    await _hide_panel(callback.message, bot.id, callback.from_user.id)
+async def hide_panel_cb(callback: CallbackQuery, lang: str):
+    await callback.answer("Сверни панель системной кнопкой клавиатуры рядом со скрепкой.")
 
 
 @router.message(Command("setbanner"))

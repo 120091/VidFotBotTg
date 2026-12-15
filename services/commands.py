@@ -1,6 +1,6 @@
 """Меню команд (кнопка рядом со скрепкой): разные наборы для пользователей, админов и группы модерации."""
 from aiogram.types import (BotCommand, BotCommandScopeAllPrivateChats, BotCommandScopeChat,
-                           BotCommandScopeDefault, MenuButtonDefault)
+                           BotCommandScopeDefault, MenuButtonCommands)
 
 from database.db import SUPPORTED_LANGS, get_setting
 from services.i18n import t
@@ -23,7 +23,7 @@ async def setup(bot, admins=True):
         await bot.set_my_commands(_cmds(lang, USER), scope=BotCommandScopeAllPrivateChats(), **kw)
     await bot.set_my_commands(_cmds("en", USER), scope=BotCommandScopeAllPrivateChats())
     await bot.set_my_commands(_cmds("en", USER), scope=BotCommandScopeDefault())
-    await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
+    await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
     if not admins:
         return
     groups = [int(get_setting("mod_chat_id") or 0)]

@@ -24,5 +24,5 @@ def main_keyboard(lang="ru", admin=False):
         return KeyboardButton(text=text, **({"style": st} if st else {}))
     return ReplyKeyboardMarkup(
         keyboard=[[btn(x, i == 0) for x in row] for i, row in enumerate(rows)],
-        resize_keyboard=True, is_persistent=True,
+        resize_keyboard=True, is_persistent=False,
         input_field_placeholder=__import__("services.brand", fromlist=["BRAND"]).BRAND + " ✦")
