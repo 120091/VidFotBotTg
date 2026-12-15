@@ -106,6 +106,11 @@ async def connect(bot_id, *, activate=True, force=False):
             pass
     url = webhook_url(bid)
     already = (get_setting(WH_KEY.format(bid)) or "") == url
+    # Оформление (команды, кнопка меню, описание) обновляем при каждой новой версии кода:
+    # так все зеркала сами подхватывают оформление основного бота.
+    from services.version import VERSION
+    ui_key = f"mirror_ui_{bid}"
+    restyle = force or (get_setting(ui_key) or "") != VERSION
     if force or not already:
         try:
             await bot.set_webhook(url=url, secret_token=secret, drop_pending_updates=False)
@@ -113,7 +118,9 @@ async def connect(bot_id, *, activate=True, force=False):
             partners.set_status(bid, "error", f"setWebhook: {type(exc).__name__}")
             return False, f"не удалось поставить вебхук ({type(exc).__name__})"
         set_setting(WH_KEY.format(bid), url)
+    if restyle:
         await _decorate(bot)
+        set_setting(ui_key, VERSION)
     if activate and row.get("status") in ("pending", "error", "paused"):
         from services import partner_runner
         if row.get("status") == "pending":

@@ -1,8 +1,22 @@
 """Версия бота и мягкое автообновление меню: без /start у пользователя."""
-VERSION = "6.1"
+VERSION = "6.2"
 CHANGELOG = {
-    "ru": "🆕 Бот обновлён до v{v}!\n\n• 💎 оплата криптой (USDT) прямо в боте: монеты, VIP, поддержка\n• ✏️ своя сумма пополнения — вводишь сколько NC нужно\n• 💎 VIP: неделя, 3, 6, 12 месяцев и навсегда\n• 🎁 VIP теперь только в магазине — кнопка с главного меню убрана\n\nМеню уже обновлено — ничего нажимать не нужно.",
-    "en": "🆕 Bot updated to v{v}!\n\n• 💎 USDT payments inside the bot: coins, VIP, support\n• ✏️ pick your own top-up amount\n• 💎 VIP: 1 week, 3, 6, 12 months and lifetime\n• 🎁 VIP now lives in the shop only\n\nYour menu is already refreshed — nothing to press.",
+    "ru": ("🆕 Бот обновлён до v{v}!\n\n"
+           "• 💎 оплата криптой (USDT) прямо в боте: монеты, VIP, поддержка\n"
+           "• ✏️ своя сумма пополнения — вводишь сколько NC нужно\n"
+           "• 💎 VIP: неделя, 3, 6, 12 месяцев и навсегда\n"
+           "• 🛍 магазин стал компактным: один тариф — одна кнопка\n"
+           "• ☰ панель внизу убирается и возвращается через «Меню» у поля ввода\n"
+           "• 🎲 кубики в играх больше не засоряют чат\n\n"
+           "Меню уже обновлено — ничего нажимать не нужно."),
+    "en": ("🆕 Bot updated to v{v}!\n\n"
+           "• 💎 USDT payments inside the bot: coins, VIP, support\n"
+           "• ✏️ pick your own top-up amount\n"
+           "• 💎 VIP: 1 week, 3, 6, 12 months and lifetime\n"
+           "• 🛍 compact shop: one button per plan\n"
+           "• ☰ hide and restore the bottom panel via “Menu” near the input field\n"
+           "• 🎲 game dice no longer clutter the chat\n\n"
+           "Your menu is already refreshed — nothing to press."),
 }
 
 
