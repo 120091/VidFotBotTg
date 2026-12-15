@@ -255,5 +255,9 @@ class handler(BaseHTTPRequestHandler):
             missing = getattr(exc, "name", None)
             if missing:
                 payload["module"] = missing
+            frames = traceback.extract_tb(exc.__traceback__)
+            if frames:
+                last = frames[-1]
+                payload["where"] = f"{last.filename.rsplit('/', 1)[-1]}:{last.lineno}"
             return self._send(200, payload)
         return self._send(200, {"ok": True, "job": job, "result": result})
