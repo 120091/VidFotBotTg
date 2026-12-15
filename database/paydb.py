@@ -137,6 +137,22 @@ def unfulfilled():
             "SELECT * FROM payments WHERE status = 'received' ORDER BY id")]
 
 
+def revenue_by_source():
+    """Сколько звёзд пришло через каждое зеркало: {bot_id: {'stars': n, 'payments': k}}."""
+    try:
+        with pay_conn() as c:
+            rows = c.execute("""
+                SELECT source_bot_id AS bot_id, COALESCE(SUM(amount), 0) AS stars, COUNT(*) AS payments
+                FROM payments WHERE source_bot_id IS NOT NULL
+                  AND status IN ('fulfilled', 'received')
+                GROUP BY source_bot_id
+            """).fetchall()
+    except sqlite3.Error:
+        return {}
+    return {int(r["bot_id"]): {"stars": int(r["stars"] or 0), "payments": int(r["payments"] or 0)}
+            for r in rows if r["bot_id"]}
+
+
 def pay_stats(days=None):
     cond, params = "", ()
     if days:

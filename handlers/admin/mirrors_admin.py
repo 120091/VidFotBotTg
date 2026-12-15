@@ -3,6 +3,7 @@ from aiogram import F
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery
 
+from database import partners as P
 from database.db import get_setting
 from database.social import (
     approved_mirrors,
@@ -17,6 +18,7 @@ from handlers.common import esc, kb, safe_edit
 from services import botpool
 
 router = new_router()
+STATE = {"active": "🟢", "paused": "⏸", "error": "⚠️", "deleted": "🗑"}
 
 
 @router.callback_query(F.data == "god_mirrors")
@@ -34,7 +36,8 @@ async def home(callback: CallbackQuery, state: FSMContext):
             rows.append([(("⏸ Выключить " if i["enabled"] else "▶️ Включить ") + f"@{i['username'] or i['bot_id']}"[:30],
                           f"god_mi_{i['bot_id']}")])
     pend = len(list_mirror_submissions("pending", 50))
-    rows += [[(f"📥 Заявки на зеркала ({pend})", "god_msub")], [("📜 Журнал", "god_milog")], back_row()]
+    rows += [[(f"📥 Заявки на зеркала ({pend})", "god_msub")],
+             [("📊 Отчёт по зеркалам", "god_mrep"), ("📜 Журнал", "god_milog")], back_row()]
     await safe_edit(
         callback.message,
         "🪞 <b>NEXORA MIRROR</b>\n\nВсе экземпляры работают с одной базой. Бот проверяется каждую минуту; "
@@ -52,6 +55,41 @@ async def toggle(callback: CallbackQuery, state: FSMContext):
         set_instance_enabled(bid, not inst["enabled"])
         audit(callback, "instance_toggle", str(bid), "off" if inst["enabled"] else "on")
     await home(callback, state)
+
+
+@router.callback_query(F.data == "god_mrep")
+async def report(callback: CallbackQuery):
+    """Сводка владельцу: что происходит на каждом зеркале и сколько они принесли."""
+    await callback.answer()
+    bots = P.list_all_admin()
+    from database import paydb
+    from database.db import get_admin_logs
+    money = paydb.revenue_by_source()
+    total_users = total_views = total_stars = 0
+    lines = []
+    for b in bots:
+        st = P.stats(b["bot_id"])
+        cash = money.get(int(b["bot_id"]), {"stars": 0, "payments": 0})
+        total_users += st["users"]
+        total_views += st["views"]
+        total_stars += cash["stars"]
+        lines.append(
+            f"{STATE.get(b['status'], '▫️')} <b>@{esc(b['username'])}</b> · владелец <code>{b['owner_id']}</code>\n"
+            f"   👥 {st['users']} · 👀 {st['views']} · ⭐ {cash['stars']} ({cash['payments']} оплат)\n"
+            f"   📡 {b.get('last_poll') or '—'}" + (f" · ⚠️ {esc(b['last_error'])}" if b.get("last_error") else ""))
+    active = sum(1 for b in bots if b["status"] == "active")
+    bad = sum(1 for b in bots if b["status"] == "error")
+    actions = [f"{r['created_at'][5:16]} · {esc(r['action'])} · {esc(str(r['target'] or ''))}"
+               for r in get_admin_logs(8)
+               if any(k in (r["action"] or "") for k in ("partner", "mirror", "instance", "pbot"))]
+    text = ("📊 <b>Отчёт по зеркалам</b>\n\n"
+            f"Всего: <b>{len(bots)}</b> · активных {active} · с ошибкой {bad}\n"
+            f"Пользователей через зеркала: <b>{total_users}</b> · просмотров: <b>{total_views}</b>\n"
+            f"Звёзд через зеркала: <b>{total_stars}</b> ⭐\n\n"
+            + ("\n".join(lines) or "Зеркал нет.")
+            + "\n\n🕓 <b>Последние действия</b>\n"
+            + ("\n".join(actions) or "Действий не было."))
+    await safe_edit(callback.message, text, kb([back_row("god_mirrors")]))
 
 
 @router.callback_query(F.data == "god_milog")
