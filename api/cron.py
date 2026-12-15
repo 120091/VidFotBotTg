@@ -262,6 +262,44 @@ async def _run_job(job: str, mode: str = "set"):
             "pay_texts": _pay_texts_probe(),
         }
 
+    if job == "shop":
+        # Проверка магазина без побочных эффектов: тарифы VIP, панель меню,
+        # расчёт своей суммы NC и разбор payload новой покупки.
+        await _runtime_ready()
+        _STAGE["name"] = "shop probe"
+        from database.db import get_setting
+        from keyboards.user import main_keyboard
+        from services import crypto_pay, plans
+        import handlers.shop as shop_handlers
+        import pay_bot
+
+        out = {"tiers": [{"key": p["key"], "days": p["days"], "stars": p["stars"],
+                          "usd": p.get("usd"), "life": bool(p.get("life"))}
+                         for p in plans.plans()]}
+        labels = [b.text for row in main_keyboard("ru", False).keyboard for b in row]
+        out["panel_buttons"] = labels
+        out["vip_in_panel"] = any("VIP" in x for x in labels)
+        try:
+            text, markup = shop_handlers.vip_view(1, "ru")
+            buttons = [b.text for row in markup.inline_keyboard for b in row] if markup else []
+            out["vip_page"] = {"ok": True, "chars": len(text), "buttons": buttons,
+                               "has_lifetime": any("Навсегда" in b for b in buttons),
+                               "usdt_rows": sum(1 for b in buttons if "USDT" in b)}
+        except Exception as exc:
+            out["vip_page"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        try:
+            out["custom_666"] = {"nc": 666, "stars": shop_handlers.stars_for_nc(666),
+                                 "usd": round(shop_handlers.usd_for_nc(666), 2),
+                                 "rate": round(shop_handlers.nc_rate(), 3)}
+        except Exception as exc:
+            out["custom_666"] = {"error": f"{type(exc).__name__}: {exc}"}
+        out["gift_vip_hours"] = int(get_setting("nc_vip_bonus_hours") or 0)
+        out["crypto_enabled"] = crypto_pay.enabled()
+        out["payload_nc_custom"] = pay_bot.parse_payload("ncc:666:300")
+        out["payload_lifetime"] = pay_bot.parse_payload("vip:%d:%d" % (
+            plans.LIFETIME_DAYS, (plans.plans()[-1]["stars"])))
+        return out
+
     if job == "selftest":
         # Feed a synthetic /start through the real dispatcher for the first
         # owner id: exercises secret check, FSM storage, handlers and DB writes,
