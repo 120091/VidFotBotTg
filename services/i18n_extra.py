@@ -9,10 +9,13 @@ install() вызывается в конце services/i18n.py и дополня�
 RU = {
     "btn_shop": "🛍 Магазин",
     "feat_off": "🚧 Извините, эта функция сейчас недоступна.",
-    "shop_page": ("🛍 <b>Магазин</b>\n\n"
+    "shop_page": ("🛍 <b>Магазин NEXORA</b>\n"
+                  "━━━━━━━━━━━━━━\n"
+                  "{role}"
                   "🪙 Баланс: <b>{balance} NC</b>\n"
-                  "💎 VIP: {vip}\n\n"
-                  "<i>Выбери раздел:</i>"),
+                  "💎 VIP: {vip}\n"
+                  "━━━━━━━━━━━━━━\n"
+                  "<i>Монеты, VIP и поддержка — оплата звёздами через Nexora Pay или криптой прямо здесь.</i>"),
     "shop_vip_on": "<b>активен до {until}</b>",
     "shop_vip_off": "не активен",
     "btn_shop_nc": "🪙 Пополнить монеты",
@@ -27,10 +30,13 @@ RU = {
 EN = {
     "btn_shop": "🛍 Shop",
     "feat_off": "🚧 Sorry, this feature is currently unavailable.",
-    "shop_page": ("🛍 <b>Shop</b>\n\n"
+    "shop_page": ("🛍 <b>NEXORA Shop</b>\n"
+                  "━━━━━━━━━━━━━━\n"
+                  "{role}"
                   "🪙 Balance: <b>{balance} NC</b>\n"
-                  "💎 VIP: {vip}\n\n"
-                  "<i>Choose a section:</i>"),
+                  "💎 VIP: {vip}\n"
+                  "━━━━━━━━━━━━━━\n"
+                  "<i>Coins, VIP and support — pay with Stars via Nexora Pay or with crypto right here.</i>"),
     "shop_vip_on": "<b>active until {until}</b>",
     "shop_vip_off": "inactive",
     "btn_shop_nc": "🪙 Top up coins",

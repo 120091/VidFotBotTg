@@ -67,8 +67,10 @@ async def send_home(message, u, lang, admin):
                              reply_markup=main_keyboard(lang, admin))
         return
     await message.answer("⚡ " + t(lang, "menu_quick"), reply_markup=main_keyboard(lang, admin))
+    from handlers.common import role_badge
     text = theme.home_card(lang, (u.first_name or "—")[:30].replace("<", "‹"), get_balance(u.id),
-                           streaks.info(u.id)["streak"], vip_info(u.id)["active"])
+                           streaks.info(u.id)["streak"], vip_info(u.id)["active"],
+                           role=role_badge(u.id))
     rows = [[(t(lang, "btn_shop"), "shop_home"), (t(lang, "btn_games"), "g_home")],
             [(t(lang, "btn_promo"), "p_promo"), (t(lang, "btn_bots"), "p_bots")],
             [(t(lang, "btn_lang"), "p_lang")]]

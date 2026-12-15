@@ -17,7 +17,13 @@ from services import botpool
 
 router = Router()
 TOKEN_RE = re.compile(r"^\d{6,12}:[A-Za-z0-9_-]{30,}$")
-MAX_BOTS = 1          # один пользователь — одно зеркало
+MAX_BOTS = 1          # обычный пользователь — одно зеркало
+MAX_BOTS_STAFF = 999  # владельцу и админам — без ограничений
+
+
+def _limit(user_id):
+    from handlers.common import is_admin
+    return MAX_BOTS_STAFF if is_admin(user_id) else MAX_BOTS
 
 
 class PB(StatesGroup):
@@ -196,7 +202,8 @@ async def managed(update: ManagedBotUpdated, bot):
     except Exception as e:
         await botpool.notify_user(owner, f"⚠️ Не удалось получить доступ к новому боту: {html.escape(str(e))}")
         return
-    if len(partners.list_bots(owner)) >= MAX_BOTS or not partners.add_bot(new.id, owner, new.username, token):
+    if len(partners.list_bots(owner)) >= _limit(owner) \
+            or not partners.add_bot(new.id, owner, new.username, token):
         return
     from services import mirrors
     ok, why = await mirrors.connect(new.id)
@@ -242,8 +249,8 @@ async def got_token(message: Message, state: FSMContext, bot):
         return
     finally:
         await test.session.close()
-    if len(partners.list_bots(message.from_user.id)) >= MAX_BOTS:
-        await message.answer("Достигнут лимит ботов.")
+    if len(partners.list_bots(message.from_user.id)) >= _limit(message.from_user.id):
+        await message.answer("Достигнут лимит ботов. Владельцам и админам лимит не мешает.")
         return
     if me.id in botpool.POOL:
         await message.answer("Этот бот уже используется как основной/зеркало.")

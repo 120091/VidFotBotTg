@@ -19,6 +19,17 @@ def is_admin(user_id):
     return int(user_id) in ADMIN_IDS
 
 
+def role_badge(user_id):
+    """«Вы владелец» / «Вы администратор»: им баланс не нужен — у них всё бесплатно."""
+    from config import OWNER_IDS
+    uid = int(user_id)
+    if uid in OWNER_IDS:
+        return "👑 <b>ВЫ ВЛАДЕЛЕЦ</b> · всё бесплатно"
+    if is_admin(uid):
+        return "🛡 <b>ВЫ АДМИНИСТРАТОР</b> · всё бесплатно"
+    return ""
+
+
 def menu_btn(key):
     """Фильтр: текст сообщения равен кнопке `key` на любом языке."""
     return F.text.in_(variants(key))

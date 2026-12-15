@@ -32,7 +32,7 @@ def bar(done, total, width=10):
     return "▰" * n + "▱" * (width - n)
 
 
-def home_card(lang, name, coins, streak, vip_on, bonus_line=""):
+def home_card(lang, name, coins, streak, vip_on, bonus_line="", role=""):
     """Красивая главная: заголовок, подзаголовок, сворачиваемая цитата, строки-«ценники»."""
     from services.brand import BRAND
     from services.i18n import t
@@ -40,7 +40,7 @@ def home_card(lang, name, coins, streak, vip_on, bonus_line=""):
     lines = [f"✦ <b>{BRAND}</b> ✦", f"<i>{sub}</i>", "",
              f"<blockquote expandable>{perks}</blockquote>", "",
              f"👤 <b>{name}</b>",
-             f"🪙 {t(lang, 'home_balance')}: <b>{coins} NC</b>",
+             (role if role else f"🪙 {t(lang, 'home_balance')}: <b>{coins} NC</b>"),
              f"🔥 {t(lang, 'home_streak')}: <b>{streak}</b>" + (" · 💎 VIP" if vip_on else "")]
     if bonus_line:
         lines.append(bonus_line)

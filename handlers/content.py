@@ -68,9 +68,12 @@ async def watch_menu(message: Message, lang: str, state):
         await message.answer(t(lang, "view_off"))
         return
     uid = message.from_user.id
-    await message.answer(
-        t(lang, "watch_choose", balance=(get_user(uid) or {}).get("coins", 0)),
-        reply_markup=watch_markup(uid, lang))
+    from handlers.common import role_badge
+    role = role_badge(uid)
+    text = t(lang, "watch_choose", balance="∞" if role else (get_user(uid) or {}).get("coins", 0))
+    if role:
+        text += "\n" + role
+    await message.answer(text, reply_markup=watch_markup(uid, lang))
 
 
 class PartnerUnavailable(Exception):
@@ -410,10 +413,13 @@ async def instant_store(message, bot, lang, uid):
     """Принять загруженное сразу и положить в хранилище (без кнопок модерации)."""
     from services.moderation import archive_approved
     submitted, dups = finish_upload_drafts(uid)
+    from config import OWNER_IDS
+    who = "владелец" if uid in OWNER_IDS else "администратор"
+    nick = f" @{message.from_user.username}" if message.from_user.username else ""
     for item in submitted:
         res = moderate_content(item["id"], "approve", uid)
         if res.get("ok"):
-            await archive_approved(bot, item["id"], by=message.from_user.full_name)
+            await archive_approved(bot, item["id"], by=f"от {who}{nick} · {uid}")
     if submitted:
         await message.answer("💾 Сохранено в хранилище: " + ", ".join(f"#{i['id']}" for i in submitted))
     elif dups:

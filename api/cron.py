@@ -339,6 +339,17 @@ async def _run_job(job: str, mode: str = "set"):
                                  "rate": round(shop_handlers.nc_rate(), 3)}
         except Exception as exc:
             out["custom_666"] = {"error": f"{type(exc).__name__}: {exc}"}
+        from config import ADMIN_IDS
+        from handlers.common import role_badge
+        staff = sorted(ADMIN_IDS)[0] if ADMIN_IDS else 1
+        out["role_owner"] = role_badge(staff)
+        balance, role = shop_handlers.money(staff, "ru")
+        out["shop_page_owner"] = t_text = __import__("services.i18n", fromlist=["t"]).t(
+            "ru", "shop_page", balance=balance, role=role, vip="—")
+        try:
+            out["panel_owner"] = [b.text for row in main_keyboard("ru", True).keyboard for b in row]
+        except Exception as exc:
+            out["panel_owner"] = f"{type(exc).__name__}: {exc}"
         out["gift_vip_hours"] = int(get_setting("nc_vip_bonus_hours") or 0)
         out["crypto_enabled"] = crypto_pay.enabled()
         out["payload_nc_custom"] = pay_bot.parse_payload("ncc:666:300")

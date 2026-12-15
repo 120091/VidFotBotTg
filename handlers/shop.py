@@ -25,6 +25,14 @@ def pay_link(payload):
     return f"https://t.me/{PAY_BOT_USERNAME}?start={payload}"
 
 
+def _usd(value):
+    """Цена в USDT: у «навсегда» своя, остальным — по курсу крипты."""
+    from services import crypto_pay
+    if isinstance(value, dict):
+        return float(value.get("usd") or crypto_pay.usd_for_stars(value["stars"]))
+    return crypto_pay.usd_for_stars(int(value))
+
+
 def vip_status_text(lang, info):
     """«VIP активен до …», «VIP навсегда» или «VIP не активен»."""
     from services import plans
@@ -45,19 +53,33 @@ async def send_buy_page(message, uid, lang):
                          reply_markup=kb(rows) if rows else None)
 
 
-def shop_view(uid, lang):
+def fmt_stars(n):
+    """«6 666» — крупные цены читаются легче."""
+    return f"{int(n):,}".replace(",", " ")
+
+
+def money(user_id, lang, coins=None):
+    """Строка баланса: у владельцев и админов вместо суммы — их роль."""
     from database.db import get_balance
+    from handlers.common import role_badge
+    role = role_badge(user_id)
+    if role:
+        return "∞", role
+    return (get_balance(user_id) if coins is None else coins), ""
+
+
+def shop_view(uid, lang):
     info = vip_info(uid)
     vip = vip_status_text(lang, info)
+    balance, role = money(uid, lang)
     rows = []
     if get_setting("purchases_enabled"):
         rows.append([(t(lang, "btn_shop_nc"), "shop_nc")])
-        rows.append([(t(lang, "btn_shop_vip", days=get_setting("vip_days"),
-                        stars=get_setting("vip_price_stars")), "shop_vip")])
+        rows.append([("💎 VIP", "shop_vip")])
     from services.features import is_on
     if is_on("donate"):      # «Поддержать проект» теперь живёт в магазине, а не на нижней панели
         rows.append([(t(lang, "btn_shop_donate"), pay_link("donate"))])
-    return t(lang, "shop_page", balance=get_balance(uid), vip=vip), kb(rows)
+    return t(lang, "shop_page", balance=balance, vip=vip, role=role), kb(rows)
 
 
 @router.message(menu_btn("btn_shop"))
@@ -77,11 +99,13 @@ async def shop_nc(callback: CallbackQuery, lang: str):
         await callback.message.answer(t(lang, "buy_off"))
         return
     pk = list_packages(True)
-    rows = [[(t(lang, "btn_pkg", nc=p["nc"], stars=p["stars"]), f"pk_{p['id']}")] for p in pk]
+    rows = [[(f"🪙 {p['nc']} NC · {p['stars']} ⭐ / {_usd(p['stars']):.2f} USDT", f"pk_{p['id']}")]
+            for p in pk]
     if pk and int(get_setting("nc_custom_enabled") or 0):
         rows.append([("✏️ Своя сумма NC", "shop_nc_custom")])
     rows.append([(t(lang, "btn_back"), "shop_home")])
-    await safe_edit(callback.message, t(lang, "shop_nc_page", balance=get_balance(callback.from_user.id))
+    balance, _role = money(callback.from_user.id, lang)
+    await safe_edit(callback.message, t(lang, "shop_nc_page", balance=balance)
                     if pk else t(lang, "shop_nc_empty"), kb(rows))
 
 
@@ -137,17 +161,14 @@ def vip_view(uid, lang):
     crypto = crypto_pay.enabled()
     ps = plans.plans()
     price_list = "\n".join(
-        f"• {names[p['key']]} — {plans.price_line(p)}"
-        + (f" <i>-{p['off']}%</i>" if p["off"] else "")
-        + (f" · {float(p['usd']):g} USDT" if p.get("usd") else "") for p in ps)
+        f"• {names[p['key']]} — <b>{fmt_stars(p['stars'])} ⭐</b> / {_usd(p):g} USDT"
+        + (f" <i>-{p['off']}%</i>" if p["off"] else "") for p in ps)
     rows = []
     if get_setting("purchases_enabled"):
         for p in ps:
-            label = f"⭐ {names[p['key']]} — {p['stars']} ⭐"
-            rows.append([(label, pay_link(f"vp_{p['days']}"))])
-            if crypto:
-                usd = float(p.get("usd") or crypto_pay.usd_for_stars(p["stars"]))
-                rows.append([(f"💎 {names[p['key']]} — {usd:g} USDT", f"cvp_{p['days']}")])
+            label = (f"💎 {names[p['key']]} · {fmt_stars(p['stars'])} ⭐ / {_usd(p):g} USDT"
+                     if crypto else f"💎 {names[p['key']]} · {fmt_stars(p['stars'])} ⭐")
+            rows.append([(label, f"vpk_{p['days']}")])
     if info["active"]:
         rows.append([(t(lang, "btn_vip_stats"), "vip_stats")])
     rows.append([("« Назад", "shop_home")])
@@ -317,6 +338,32 @@ async def crypto_custom(callback: CallbackQuery, lang: str):
         return
     await _crypto_invoice(callback.message, callback.from_user.id, f"{nc} NC", stars_for_nc(nc),
                           nc=crypto_pay.bonus_nc(nc))
+
+
+@router.callback_query(F.data.startswith("vpk_"))
+async def vip_choose(callback: CallbackQuery, lang: str):
+    """Один тариф → выбор: звёзды через Nexora Pay или USDT здесь же."""
+    from services import crypto_pay, plans
+    await callback.answer()
+    try:
+        plan = plans.by_days(int(callback.data[4:]))
+    except ValueError:
+        plan = None
+    if not plan:
+        await callback.message.answer("Тариф временно недоступен.")
+        return
+    name = plans.NAMES.get(lang, plans.NAMES["ru"])[plan["key"]]
+    bonus = f" +{plan['bonus']} дн." if plan.get("bonus") else ""
+    usd = _usd(plan)
+    text = (f"💎 <b>VIP {name}</b>{bonus}\n\n"
+            f"⭐ <b>{fmt_stars(plan['stars'])} ⭐</b> — звёздами через Nexora Pay\n"
+            + (f"💎 <b>{usd:g} USDT</b> — криптой прямо здесь\n" if crypto_pay.enabled() else "")
+            + "\n<i>Выбери способ оплаты:</i>")
+    rows = [[(f"⭐ Оплатить {fmt_stars(plan['stars'])} ⭐", pay_link(f"vp_{plan['days']}"))]]
+    if crypto_pay.enabled():
+        rows.append([(f"💎 Оплатить {usd:g} USDT", f"cvp_{plan['days']}")])
+    rows.append([("« Назад", "shop_vip")])
+    await callback.message.answer(text, reply_markup=kb(rows))
 
 
 @router.callback_query(F.data.startswith("cvp_"))
