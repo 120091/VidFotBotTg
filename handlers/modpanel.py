@@ -1,11 +1,17 @@
-"""Панель модерации прямо в группе: /panel — принять или отклонить всё очередью одной кнопкой."""
+"""Панель модерации прямо в группе: /panel — принять или отклонить всё очередью одной кнопкой.
+
+Сюда же относится приём материала прямо из группы: фото/видео, отправленное
+владельцем или админом в группу-архив, сохраняется автоматически, без кнопок.
+"""
 import asyncio
+import time
 
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
-from database.content import count_content, pending_ids
+from config import OWNER_IDS
+from database.content import add_group_content, count_content, pending_ids
 from database.db import get_setting
 from handlers.common import kb
 from services import moderation
@@ -30,6 +36,65 @@ def _panel():
         [(f"❌ Фото ({n['photo']})", "mp_reject_photo"), (f"❌ Видео ({n['video']})", "mp_reject_video")],
         [("🔄 Обновить", "mp_refresh")]])
     return text, markup
+
+
+# альбомы: о сохранении сообщаем один раз, чтобы не засыпать группу ответами
+_album_notified = {}
+
+
+def _album_seen(chat_id, group):
+    if not group:
+        return False
+    key = (chat_id, group)
+    now = time.time()
+    if key in _album_notified:
+        return True
+    if len(_album_notified) > 300:            # простая уборка старых записей
+        for k, ts in list(_album_notified.items()):
+            if now - ts > 600:
+                _album_notified.pop(k, None)
+    _album_notified[key] = now
+    return False
+
+
+async def _save_group_media(message: Message, bot, file_id, unique_id, file_type):
+    """Владелец/админ прислал файл в группу-архив → сразу в базу, статус «принято»."""
+    user = message.from_user
+    if user is None or user.is_bot:
+        return
+    from handlers.content import is_trusted
+    if not await is_trusted(bot, user.id):
+        return
+    from services import similar
+    meta = similar.meta_of(message, file_type)
+    meta["phash"] = await similar.preview_hash(bot, message, file_type)
+    res = add_group_content(file_id, file_type, user.id, bot.id, unique_id, meta,
+                            storage_chat_id=message.chat.id,
+                            storage_message_id=message.message_id)
+    if _album_seen(message.chat.id, message.media_group_id):
+        return
+    if res.get("ok"):
+        who = "владелец" if user.id in OWNER_IDS else "администратор"
+        nick = f" @{user.username}" if user.username else ""
+        await message.reply(f"💾 Сохранено в архив: #{res['id']} · от {who}{nick} · {user.id}")
+    elif res.get("error") == "dup":
+        await message.reply("♻️ Такой материал уже есть в базе.")
+
+
+@router.message(F.chat.type.in_({"group", "supergroup"}), F.photo)
+async def group_photo(message: Message, bot):
+    if not _in_group(message.chat.id):
+        return
+    p = message.photo[-1]
+    await _save_group_media(message, bot, p.file_id, p.file_unique_id, "photo")
+
+
+@router.message(F.chat.type.in_({"group", "supergroup"}), F.video)
+async def group_video(message: Message, bot):
+    if not _in_group(message.chat.id):
+        return
+    v = message.video
+    await _save_group_media(message, bot, v.file_id, v.file_unique_id, "video")
 
 
 @router.message(Command("panel"), F.chat.type.in_({"group", "supergroup"}))

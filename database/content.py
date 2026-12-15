@@ -123,6 +123,42 @@ def finish_upload_drafts(user_id):
         return submitted, duplicates
 
 
+def add_group_content(file_id, file_type, owner_id, bot_id=None, file_unique_id=None,
+                      meta=None, storage_chat_id=None, storage_message_id=None,
+                      moderated_by=None):
+    """Материал, отправленный прямо в группу-архив: сразу принят и уже лежит в хранилище.
+
+    Ничего не отправляем заново — ссылка на сообщение в группе и есть хранилище,
+    поэтому зеркала могут выдавать файл по file_id этого бота.
+    """
+    m = meta or {}
+    with tx() as conn:
+        if file_unique_id and conn.execute(
+            "SELECT 1 FROM content WHERE file_unique_id = ? AND status NOT IN ('rejected', 'deleted')",
+            (file_unique_id,),
+        ).fetchone():
+            return {"ok": False, "error": "dup"}
+        found = None
+        from services import similar
+        try:
+            found = similar.find(m, file_type)
+        except Exception as error:
+            print(f"[NEXORA] проверка повторов (группа): {error}")
+        cur = conn.execute("""
+            INSERT INTO content (file_id, file_type, owner_id, status,
+                                 file_unique_id, created_at, approved_at, moderated_by,
+                                 file_bot_id, file_size, width, height, duration, phash,
+                                 dup_note, dup_of, storage_chat_id, storage_message_id)
+            VALUES (?, ?, ?, 'approved', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (str(file_id), str(file_type), int(owner_id), file_unique_id, now_str(), now_str(),
+              int(moderated_by or owner_id) if owner_id else None,
+              bot_id or PRIMARY_BOT_ID, m.get("file_size"), m.get("width"), m.get("height"),
+              m.get("duration"), m.get("phash"),
+              similar.note(found) if found else None, found[0] if found else None,
+              storage_chat_id, storage_message_id))
+        return {"ok": True, "id": cur.lastrowid}
+
+
 def get_content(content_id):
     with conn_ctx() as conn:
         row = conn.execute(
