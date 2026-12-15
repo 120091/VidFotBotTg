@@ -4,9 +4,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery
 
 from database import partners as P
-from database.db import get_setting
 from database.social import (
-    approved_mirrors,
     instance_log,
     list_instances,
     list_mirror_submissions,
@@ -25,27 +23,66 @@ STATE = {"active": "🟢", "paused": "⏸", "error": "⚠️", "deleted": "🗑"
 async def home(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.answer()
-    inst = list_instances()
-    lines, rows = [], []
-    for i in inst:
-        st = "🟢" if i["status"] == "online" else "🔴"
-        on = "вкл" if i["enabled"] else "ВЫКЛ (техработы)"
-        lines.append(f"{st} @{esc(i['username'] or i['bot_id'])} · {i['role']} · {on}\n"
-                     f"   heartbeat: {i['last_heartbeat'] or '—'}" + (f"\n   ⚠️ {esc(i['last_error'])}" if i.get("last_error") else ""))
-        if i["role"] != "primary" or len(inst) > 1:
-            rows.append([(("⏸ Выключить " if i["enabled"] else "▶️ Включить ") + f"@{i['username'] or i['bot_id']}"[:30],
-                          f"god_mi_{i['bot_id']}")])
-    pend = len(list_mirror_submissions("pending", 50))
-    rows += [[(f"📥 Заявки на зеркала ({pend})", "god_msub")],
-             [("📊 Отчёт по зеркалам", "god_mrep"), ("📜 Журнал", "god_milog")], back_row()]
-    await safe_edit(
-        callback.message,
-        "🪞 <b>NEXORA MIRROR</b>\n\nВсе экземпляры работают с одной базой. Бот проверяется каждую минуту; "
-        "при падении вам приходит уведомление. Передача прав между ботами не автоматизирована — "
-        "переключение только вручную.\n\n" + ("\n".join(lines) or "Экземпляров нет.")
-        + f"\n\nОфициальных зеркал одобрено: {len(approved_mirrors())} · бонус: {get_setting('mirror_bonus')} NC",
-        kb(rows))
+    await dashboard(callback.message, 0)
 
+
+@router.callback_query(F.data.regexp(r"^god_mpage_\d+$"))
+async def mirror_page(callback: CallbackQuery):
+    await callback.answer()
+    await dashboard(callback.message, int(callback.data.rsplit("_", 1)[1]))
+
+
+async def dashboard(message, page=0):
+    """Единый реестр всех зеркал, а не только заявок/инстансов основного бота."""
+    bots = P.list_all_admin()
+    total = len(bots)
+    page_size = 8
+    page = max(0, min(int(page), max(0, (total - 1) // page_size)))
+    start = page * page_size
+    entries = bots[start:start + page_size]
+    rows = []
+    lines = []
+    for b in entries:
+        bid = int(b["bot_id"])
+        icon = STATE.get(b["status"], "▫️")
+        group = "в архиве ✅" if b.get("in_group") else "нет в архиве ⚠️"
+        lines.append(f"{icon} <b>@{esc(b.get('username') or bid)}</b> · {esc(b['status'])} · {group}\n"
+                     f"   владелец: <code>{int(b['owner_id'])}</code> · ID: <code>{bid}</code>")
+        rows.append([(f"⚙️ @{(b.get('username') or str(bid))[:25]} · {icon}", f"god_pb_{bid}")])
+    if total > page_size:
+        nav = []
+        if page:
+            nav.append(("◀️", f"god_mpage_{page - 1}", "primary"))
+        nav.append((f"{page + 1}/{(total + page_size - 1) // page_size}", f"god_mpage_{page}", "success"))
+        if start + page_size < total:
+            nav.append(("▶️", f"god_mpage_{page + 1}", "primary"))
+        rows.append(nav)
+    pend = len(list_mirror_submissions("pending", 50))
+    rows += [[("➕ Как добавить зеркало", "god_madd")],
+             [(f"📥 Старые заявки ({pend})", "god_msub"), ("📊 Отчёт", "god_mrep")],
+             [("📜 Журнал", "god_milog")], back_row()]
+    instances = list_instances()
+    online = sum(1 for i in instances if i["status"] == "online" and i["enabled"])
+    text = ("🪞 <b>NEXORA MIRROR · реестр</b>\n\n"
+            f"Зеркал пользователей: <b>{total}</b> · системных экземпляров: <b>{len(instances)}</b> "
+            f"(онлайн: {online})\n"
+            "Открой зеркало, чтобы увидеть владельца, доступ к архиву, состояние и действия.\n\n"
+            + ("\n".join(lines) if lines else "Пока нет подключённых зеркал. Создай его через /mybots — оно появится здесь автоматически."))
+    await safe_edit(message, text, kb(rows))
+
+
+@router.callback_query(F.data == "god_madd")
+async def mirror_add_help(callback: CallbackQuery):
+    await callback.answer()
+    await safe_edit(callback.message,
+                    "➕ <b>Добавление зеркала</b>\n\n"
+                    "Безопасно добавляй бота через штатный раздел <code>/mybots</code> основного бота: "
+                    "поддерживается создание управляемого зеркала и подключение своего бота. "
+                    "После создания запись автоматически появится в этом реестре — здесь можно проверить "
+                    "доступ к архиву, включить, остановить или удалить зеркало.\n\n"
+                    "Чтобы открыть архив конкретному зеркалу: открой его карточку → «Добавить в архив», "
+                    "добавь бота в основную группу хранилища и выдай права администратора.",
+                    kb([[("⬅️ К реестру", "god_mirrors", "primary")]]))
 
 @router.callback_query(F.data.regexp(r"^god_mi_\d+$"))
 async def toggle(callback: CallbackQuery, state: FSMContext):

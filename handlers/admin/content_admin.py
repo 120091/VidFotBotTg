@@ -45,7 +45,8 @@ async def content_home(callback: CallbackQuery):
             [(f"🚩 Жалобы у пользователей: {'ВКЛ ✅' if get_setting('reports_enabled') else 'ВЫКЛ ⛔'}", "god_c_rtoggle")],
             [(f"🤖 Автомодерация: {AUTO_LABEL[auto_mode_value()]}", "god_c_auto")],
             [(f"🔕 Писать авторам об отклонении: {'ВКЛ' if get_setting('reject_notify') else 'ВЫКЛ'}", "god_c_rnotify")],
-            [("👥 Админы группы", "god_syncadmins")],
+            [("👥 Группы модерации и архива", "god_groups")],
+            [("👮 Админы группы", "god_syncadmins")],
             back_row()]))
 
 

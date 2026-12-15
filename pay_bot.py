@@ -60,7 +60,7 @@ TX = {
         "pkg_btn": "{nc} NC — {stars}⭐", "no_pkgs": "Пакетов пока нет.",
         "off": "Покупки временно отключены.",
         "inv_nc_t": "{nc} NC", "inv_nc_d": "Пополнение баланса NEXORA на {nc} NC",
-        "inv_vip_t": "VIP на {days} дн.", "inv_vip_d": "VIP-статус NEXORA: бесплатные просмотры и повышенные награды",
+        "inv_vip_t": "VIP на {days} дн.", "inv_vip_life_t": "VIP навсегда", "inv_vip_d": "VIP-статус NEXORA: бесплатные просмотры и повышенные награды",
         "inv_don_t": "Поддержка проекта", "inv_don_d": "Добровольное пожертвование на развитие NEXORA",
         "vip_text": "💎 <b>VIP</b> на {days} дн. — {stars}⭐\n\nПокупка продлевает срок, если VIP уже активен.",
         "buy": "Оплатить {stars}⭐",
@@ -88,7 +88,7 @@ TX = {
         "pkg_btn": "{nc} NC — {stars}⭐", "no_pkgs": "No packages yet.",
         "off": "Purchases are temporarily disabled.",
         "inv_nc_t": "{nc} NC", "inv_nc_d": "Top up your NEXORA balance with {nc} NC",
-        "inv_vip_t": "VIP for {days} days", "inv_vip_d": "NEXORA VIP: free views and boosted rewards",
+        "inv_vip_t": "VIP for {days} days", "inv_vip_life_t": "Lifetime VIP", "inv_vip_d": "NEXORA VIP: free views and boosted rewards",
         "inv_don_t": "Support the project", "inv_don_d": "Voluntary donation to help NEXORA grow",
         "vip_text": "💎 <b>VIP</b> for {days} days — {stars}⭐\n\nBuying extends your term if VIP is already active.",
         "buy": "Pay {stars}⭐",
@@ -208,10 +208,13 @@ async def send_vip_invoice(chat_id, uid, plan=None):
     from services import plans
     plan = plan or plans.by_days(30)
     days, stars = plan["days"], plan["stars"]
+    life = plans.is_lifetime(plan)
+    title = tx(uid, "inv_vip_life_t") if life else tx(uid, "inv_vip_t", days=days)
+    label = "VIP навсегда" if life else f"VIP {days} дн."
     await bot.send_invoice(
-        chat_id, title=tx(uid, "inv_vip_t", days=days), description=tx(uid, "inv_vip_d"),
+        chat_id, title=title, description=tx(uid, "inv_vip_d"),
         payload=f"vip:{days}:{stars}", provider_token="", currency="XTR",
-        prices=[LabeledPrice(label=f"VIP {days}", amount=stars)])
+        prices=[LabeledPrice(label=label, amount=stars)])
 
 
 async def send_donate_invoice(chat_id, uid, stars):
@@ -316,7 +319,11 @@ async def start(message: Message, state: FSMContext):
         from services import plans as _plans
         plan = _plans.by_days(int(payload[3:]))
         if plan:
-            if crypto_pay.enabled():
+            if _plans.is_lifetime(plan) and crypto_pay.enabled():
+                await send_picker(message, uid, tx(uid, "what_vip_life"), plan["stars"],
+                                  f"bsv_{plan['days']}", f"crv_{plan['days']}",
+                                  usd_override=plan.get("usd"))
+            elif crypto_pay.enabled():
                 await send_picker(message, uid, tx(uid, "what_vip", days=plan["days"]), plan["stars"],
                                   f"bsv_{plan['days']}", f"crv_{plan['days']}")
             else:
@@ -440,8 +447,11 @@ async def buy_vip_plan(callback: CallbackQuery):
     if not plan:
         return
     if crypto_pay.enabled():
-        await send_picker(callback.message, uid, tx(uid, "what_vip", days=plan["days"]), plan["stars"],
-                          f"bsv_{plan['days']}", f"crv_{plan['days']}")
+        life = plans.is_lifetime(plan)
+        await send_picker(callback.message, uid,
+                          tx(uid, "what_vip_life") if life else tx(uid, "what_vip", days=plan["days"]),
+                          plan["stars"], f"bsv_{plan['days']}", f"crv_{plan['days']}",
+                          usd_override=plan.get("usd") if life else None)
     else:
         await send_vip_invoice(callback.message.chat.id, uid, plan)
 
@@ -796,9 +806,9 @@ async def paid(message: Message):
         f"🧾 <code>{sp.telegram_payment_charge_id}</code>")
 
 
-async def send_picker(target, uid, title, stars, stars_cb, crypto_cb, bonus_nc_line=None):
-    """Экран «как оплатить»: Stars или USDT. Для монет показывает бонус криптой."""
-    usd = crypto_pay.usd_for_stars(stars)
+async def send_picker(target, uid, title, stars, stars_cb, crypto_cb, bonus_nc_line=None, usd_override=None):
+    """Экран «как оплатить»: Stars или USDT. У VIP навсегда фиксированная цена 666 USDT."""
+    usd = float(usd_override) if usd_override is not None else crypto_pay.usd_for_stars(stars)
     pct = crypto_pay.bonus_pct()
     bonus = tx(uid, "crypto_bonus", pct=pct) if (pct and bonus_nc_line) else ""
     text = tx(uid, "pick_method", title=title, stars=stars, usd=f"{usd:.2f}", bonus=bonus)

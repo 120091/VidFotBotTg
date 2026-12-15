@@ -201,6 +201,7 @@ DEFAULT_SETTINGS = {
     "top_vip_viewers_days": 4,
     # модерация
     "mod_chat_id": 0,
+    "mod_chats": "",              # дополнительные группы-архивы: id через запятую
     "autoindex": 1,
     "partner_bonus": 2,
     "feat_partners": 1,

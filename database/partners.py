@@ -112,6 +112,12 @@ def set_in_group(bot_id, flag):
         c.execute("UPDATE partner_bots SET in_group = ? WHERE bot_id = ?", (1 if flag else 0, int(bot_id)))
 
 
+def clear_file_cache(bot_id):
+    """Удаляет только производный кэш file_id зеркала, не сами материалы."""
+    with conn_ctx() as c:
+        c.execute("DELETE FROM partner_file_cache WHERE bot_id = ?", (int(bot_id),))
+
+
 def wipe(bot_id):
     """Полное отключение: бот перестаёт работать, токен стирается из базы."""
     with conn_ctx() as c:

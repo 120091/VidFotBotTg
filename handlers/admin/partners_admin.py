@@ -5,9 +5,10 @@ from aiogram.types import CallbackQuery, Message
 
 from database import autopost as AP
 from database import partners as P
+from database.db import get_setting
 from handlers.admin.base import S, audit, back_row, new_router
 from handlers.common import esc, kb, safe_edit
-from services import autopost as APS
+from services import autopost as APS, botpool
 
 router = new_router()
 STATE = {"active": "🟢", "paused": "⏸", "error": "⚠️"}
@@ -16,26 +17,41 @@ STATE = {"active": "🟢", "paused": "⏸", "error": "⚠️"}
 # ---------------- зеркала ----------------
 @router.callback_query(F.data == "god_pbots")
 async def pbots(callback: CallbackQuery, state: FSMContext):
+    """Старый вход из системного меню перенаправлен в новый единый реестр."""
     await state.clear()
     await callback.answer()
-    bots = P.list_all_admin()
-    rows = [[(f"{STATE.get(b['status'], '▫️')} @{b['username']} · владелец {b['owner_id']}", f"god_pb_{b['bot_id']}")]
-            for b in bots[:20]]
-    rows.append(back_row("god_home_3"))
-    await safe_edit(callback.message,
-                    "🤖 <b>Боты-зеркала пользователей</b>\n\n" + (f"Всего: {len(bots)}" if bots else "Пока нет зеркал."),
-                    kb(rows))
+    from handlers.admin.mirrors_admin import dashboard
+    await dashboard(callback.message, 0)
 
-
-def _card(b):
+async def _card(b):
     st = P.stats(b["bot_id"])
-    return (f"🤖 <b>@{esc(b['username'])}</b> · {STATE.get(b['status'], '▫️')} {b['status']}\n"
-            f"Владелец: <code>{b['owner_id']}</code>\n👥 Пользователей: <b>{st['users']}</b> · "
-            f"👀 Просмотров: <b>{st['views']}</b>\n"
-            f"📂 В группе модерации: {'да ✅' if b.get('in_group') else 'нет (добавь админом — тогда выдаёт файлы из группы)'}\n"
-            f"📡 Последний отклик: {b.get('last_poll') or '—'} UTC\n"
+    from services.modgroups import main as main_group
+    group = main_group()
+    group_name = f"<code>{group}</code>" if group else "не задана"
+    actual = "не проверено"
+    try:
+        primary = botpool.primary()
+        if primary and group:
+            chat = await primary.get_chat(group)
+            group_name = f"{esc(getattr(chat, 'title', '') or 'группа')} · <code>{group}</code>"
+            member = await primary.get_chat_member(group, int(b["bot_id"]))
+            present = member.status in ("creator", "administrator", "member")
+            P.set_in_group(b["bot_id"], present)
+            actual = "есть ✅" if present else f"нет ({member.status}) ⚠️"
+        elif not group:
+            actual = "основная группа не задана ⚠️"
+    except Exception:
+        actual = "нет доступа / группа недоступна ⚠️"
+    # Reload the flag so the card shows the result of the live membership check.
+    b = P.get_bot(b["bot_id"]) or b
+    return (f"🪞 <b>NEXORA MIRROR · @{esc(b.get('username') or b['bot_id'])}</b>\n"
+            f"Состояние: {STATE.get(b['status'], '▫️')} <b>{esc(b['status'])}</b>\n"
+            f"Владелец: <code>{b['owner_id']}</code> · ID бота: <code>{b['bot_id']}</code>\n"
+            f"Группа-источник архива: {group_name}\n"
+            f"Доступ зеркала к группе: <b>{actual}</b>\n"
+            f"Пользователей: <b>{st['users']}</b> · просмотров: <b>{st['views']}</b>\n"
+            f"Последний отклик: {b.get('last_poll') or '—'} UTC\n"
             + (f"⚠️ {esc(b['last_error'])}" if b.get("last_error") else ""))
-
 
 @router.callback_query(F.data.regexp(r"^god_pb_\d+$"))
 async def pbot_view(callback: CallbackQuery):
@@ -48,10 +64,45 @@ async def _pbot_render(message, bot_id):
     if not b or b["status"] == "deleted":
         return await safe_edit(message, "Зеркало удалено.", kb([back_row("god_pbots")]))
     bid = b["bot_id"]
-    await safe_edit(message, _card(b), kb([
-        [("⏸ Отключить" if b["status"] == "active" else "▶️ Включить", f"god_pbt_{bid}"),
-         ("🗑 Удалить", f"god_pbd_{bid}")],
-        [("⬅️ К списку", "god_pbots")]]))
+    invite = f"https://t.me/{b['username']}?startgroup=true" if b.get("username") else ""
+    rows = [[("⏸ Отключить" if b["status"] == "active" else "▶️ Включить", f"god_pbt_{bid}"),
+             ("🗑 Удалить", f"god_pbd_{bid}")],
+            [("🔄 Проверить доступ", f"god_pbg_{bid}")]]
+    if invite:
+        rows.append([("➕ Добавить бота в группу", invite)])
+    rows += [[("🧹 Очистить кэш файлов", f"god_pbc_{bid}"),
+              ("⬅️ Реестр", "god_mirrors")]]
+    await safe_edit(message, await _card(b), kb(rows))
+
+
+@router.callback_query(F.data.regexp(r"^god_pbg_\d+$"))
+async def pbot_group_check(callback: CallbackQuery):
+    bid = int(callback.data.rsplit("_", 1)[1])
+    b = P.get_bot(bid)
+    group = int(get_setting("mod_chat_id") or 0)
+    primary = botpool.primary()
+    if not b or not group or not primary:
+        return await callback.answer("Не задана группа или основной бот недоступен", show_alert=True)
+    try:
+        member = await primary.get_chat_member(group, bid)
+        present = member.status in ("creator", "administrator", "member")
+        P.set_in_group(bid, present)
+        await callback.answer("Доступ подтверждён" if present else f"Статус: {member.status}",
+                              show_alert=not present)
+    except Exception:
+        P.set_in_group(bid, False)
+        await callback.answer("Бот не найден в архивной группе или у основного бота нет доступа",
+                              show_alert=True)
+    await _pbot_render(callback.message, bid)
+
+
+@router.callback_query(F.data.regexp(r"^god_pbc_\d+$"))
+async def pbot_cache_clear(callback: CallbackQuery):
+    bid = int(callback.data.rsplit("_", 1)[1])
+    P.clear_file_cache(bid)
+    audit(callback, "partner_cache_clear", str(bid))
+    await callback.answer("Кэш очищен")
+    await _pbot_render(callback.message, bid)
 
 
 @router.callback_query(F.data.regexp(r"^god_pbt_\d+$"))
@@ -59,8 +110,21 @@ async def pbot_toggle(callback: CallbackQuery):
     b = P.get_bot(callback.data.rsplit("_", 1)[1])
     if not b or b["status"] == "deleted":
         return await callback.answer("Нет такого", show_alert=True)
-    P.set_status(b["bot_id"], "paused" if b["status"] == "active" else "active")
-    audit(callback, "partner_toggle", str(b["bot_id"]))
+    if b["status"] == "active":
+        new_status = "paused"
+    else:
+        group = int(get_setting("mod_chat_id") or 0)
+        primary = botpool.primary()
+        try:
+            member = await primary.get_chat_member(group, int(b["bot_id"])) if primary and group else None
+        except Exception:
+            member = None
+        if not member or member.status not in ("creator", "administrator", "member"):
+            return await callback.answer("Сначала добавь зеркало в основную группу архива и проверь доступ", show_alert=True)
+        P.set_in_group(b["bot_id"], True)
+        new_status = "active"
+    P.set_status(b["bot_id"], new_status)
+    audit(callback, "partner_toggle", str(b["bot_id"]), new_status)
     await callback.answer("Готово: изменения вступят в силу в течение 20 секунд")
     await _pbot_render(callback.message, b["bot_id"])
 
@@ -133,7 +197,6 @@ async def _view(message, pid, edit=True):
     p = AP.get(pid)
     if not p:
         return
-    from database.db import get_setting
     text = (f"🤖 <b>{esc(p['title'])}</b> · {'🟢 включена' if p['active'] else '⚪ выключена'}\n\n"
             f"{p['text']}\n\n"
             f"🔘 Кнопка: {esc(p['button_text']) or '—'} {esc(p['button_url'])}\n"

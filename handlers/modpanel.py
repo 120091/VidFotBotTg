@@ -11,7 +11,7 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 from config import OWNER_IDS
-from database.content import add_group_content, count_content, pending_ids
+from database.content import add_group_content, count_content, pending_ids, set_content_refs
 from database.db import get_setting
 from handlers.common import kb
 from services import moderation
@@ -22,7 +22,8 @@ KIND = {"all": "всё", "photo": "фото", "video": "видео"}
 
 
 def _in_group(chat_id):
-    return int(get_setting("mod_chat_id") or 0) == chat_id
+    from services.modgroups import in_groups
+    return in_groups(chat_id)
 
 
 def _panel():
@@ -74,6 +75,15 @@ async def _save_group_media(message: Message, bot, file_id, unique_id, file_type
     if _album_seen(message.chat.id, message.media_group_id):
         return
     if res.get("ok"):
+        main_group = int(get_setting("mod_chat_id") or 0)
+        if main_group and message.chat.id != main_group:
+            # Дополнительные группы — вход/зеркало архива; каноническая копия всегда в основной.
+            try:
+                copied = await bot.copy_message(main_group, message.chat.id, message.message_id)
+                set_content_refs(res["id"], storage_chat_id=main_group,
+                                 storage_message_id=copied.message_id)
+            except Exception as error:
+                print(f"[NEXORA] archive copy #{res['id']}: {type(error).__name__}: {error}")
         who = "владелец" if user.id in OWNER_IDS else "администратор"
         nick = f" @{user.username}" if user.username else ""
         await message.reply(f"💾 Сохранено в архив: #{res['id']} · от {who}{nick} · {user.id}")

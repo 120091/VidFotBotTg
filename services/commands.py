@@ -1,6 +1,6 @@
 """Меню команд (кнопка рядом со скрепкой): разные наборы для пользователей, админов и группы модерации."""
 from aiogram.types import (BotCommand, BotCommandScopeAllPrivateChats, BotCommandScopeChat,
-                           BotCommandScopeDefault, MenuButtonCommands)
+                           BotCommandScopeDefault, MenuButtonDefault)
 
 from database.db import SUPPORTED_LANGS, get_setting
 from services.i18n import t
@@ -23,15 +23,21 @@ async def setup(bot, admins=True):
         await bot.set_my_commands(_cmds(lang, USER), scope=BotCommandScopeAllPrivateChats(), **kw)
     await bot.set_my_commands(_cmds("en", USER), scope=BotCommandScopeAllPrivateChats())
     await bot.set_my_commands(_cmds("en", USER), scope=BotCommandScopeDefault())
-    await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+    await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
     if not admins:
         return
-    group = int(get_setting("mod_chat_id") or 0)
-    if group < 0:
-        try:
-            await bot.set_my_commands(_cmds("ru", GROUP), scope=BotCommandScopeChat(chat_id=group))
-        except Exception as e:
-            print(f"[NEXORA] команды группы: {e}")
+    groups = [int(get_setting("mod_chat_id") or 0)]
+    try:
+        from services.modgroups import extras
+        groups.extend(extras())
+    except Exception:
+        pass
+    for group in set(groups):
+        if group < 0:
+            try:
+                await bot.set_my_commands(_cmds("ru", GROUP), scope=BotCommandScopeChat(chat_id=group))
+            except Exception as e:
+                print(f"[NEXORA] команды группы: {e}")
     from config import ADMIN_IDS
     for uid in list(ADMIN_IDS):
         await for_user(bot, uid, "ru")

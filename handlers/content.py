@@ -81,38 +81,20 @@ class PartnerUnavailable(Exception):
 
 
 async def partner_send(bot, chat_id, item, caption, markup, protect):
-    """Партнёрский бот не состоит в группе: файл берём через основной бот и кэшируем его file_id."""
-    from aiogram.types import BufferedInputFile
+    """Зеркала доставляют только копию сообщения из архивной группы.
+
+    Не скачиваем и не переупаковываем файлы с основного бота: это портит качество и
+    может незаметно подменить источник. Нет членства/архивной копии — материал недоступен.
+    """
     from database import partners as P
-    fid = P.cached_file(bot.id, item["id"])
-    kind = item["file_type"]
     group = int(get_setting("mod_chat_id") or 0)
     row = P.get_bot(bot.id) or {}
-    if row.get("in_group") and group and item.get("storage_message_id") and item.get("storage_chat_id") == group:
-        try:
-            return await bot.copy_message(chat_id, group, item["storage_message_id"], caption=caption,
-                                          reply_markup=markup, protect_content=protect)
-        except Exception as e:
-            if "not found" not in str(e).lower() and "chat" not in str(e).lower():
-                raise
-            P.set_in_group(bot.id, False)   # бота выгнали из группы — дальше через кэш
-    if not fid:
-        main = botpool.primary()
-        if not main or item.get("file_bot_id") not in (None, main.id):
-            raise PartnerUnavailable("нет файла для основного бота")
-        f = await main.get_file(item["file_id"])
-        if (f.file_size or 0) > 20 * 1024 * 1024:
-            raise PartnerUnavailable("файл больше 20 МБ")
-        buf = io.BytesIO()
-        await main.download_file(f.file_path, buf)
-        up = BufferedInputFile(buf.getvalue(), "v.mp4" if kind == "video" else "p.jpg")
-        send = bot.send_photo if kind == "photo" else bot.send_video
-        msg = await send(chat_id, up, caption=caption, reply_markup=markup, protect_content=protect)
-        new = msg.photo[-1].file_id if kind == "photo" else msg.video.file_id
-        P.cache_file(bot.id, item["id"], new)
-        return msg
-    send = bot.send_photo if kind == "photo" else bot.send_video
-    return await send(chat_id, fid, caption=caption, reply_markup=markup, protect_content=protect)
+    if not group or not row.get("in_group"):
+        raise PartnerUnavailable("зеркало не подключено к группе архива")
+    if not item.get("storage_message_id") or int(item.get("storage_chat_id") or 0) != group:
+        raise PartnerUnavailable("у материала нет копии в архивной группе")
+    return await bot.copy_message(chat_id, group, item["storage_message_id"], caption=caption,
+                                  reply_markup=markup, protect_content=protect)
 
 
 async def deliver(bot, chat_id, item, caption, markup, protect):

@@ -198,7 +198,7 @@ async def vip_stats(callback: CallbackQuery, lang: str):
                                      THEN amount END), 0) AS refs
             FROM economy_transactions WHERE user_id = ?""", (uid,)).fetchone()
     fv = free_views_status(uid)
-    rank, total = get_user_rank(uid, "authors", "all")
+    rank, total = get_user_rank(uid, "content", "all")
     await callback.answer()
     await callback.message.answer(t(
         lang, "vip_stats", earned=r["earned"], spent=r["spent"], refs=r["refs"],
@@ -236,12 +236,12 @@ def usd_for_nc(nc):
     return crypto_pay.usd_for_stars(stars_for_nc(nc))
 
 
-async def _crypto_invoice(message, uid, title, stars, *, kind="nc", nc=0, item_id=None, vip_days=0):
+async def _crypto_invoice(message, uid, title, stars, *, kind="nc", nc=0, item_id=None, vip_days=0, usd_amount=None):
     from services import crypto_pay
     if not crypto_pay.enabled():
         await message.answer("💎 Оплата криптой сейчас недоступна — воспользуйся звёздами.")
         return
-    usd = crypto_pay.usd_for_stars(stars)
+    usd = float(usd_amount) if usd_amount is not None else crypto_pay.usd_for_stars(stars)
     try:
         inv = await crypto_pay.create_invoice(uid, kind, item_id, nc, vip_days, stars, usd, title)
     except Exception as exc:                       # сеть/токен — показываем причину
@@ -363,6 +363,18 @@ async def vip_choose(callback: CallbackQuery, lang: str):
         await callback.message.answer("Тариф временно недоступен.")
         return
     name = plans.NAMES.get(lang, plans.NAMES["ru"])[plan["key"]]
+    if plans.is_lifetime(plan):
+        usd = _usd(plan)
+        text = (f"💎 <b>VIP навсегда 🔥</b>\n\n"
+                f"⭐ <b>{fmt_stars(plan['stars'])} ⭐</b> — оплата звёздами через Nexora Pay\n"
+                f"💎 <b>{usd:g} USDT</b> — оплата криптой прямо здесь\n\n"
+                "Выбери способ оплаты:")
+        rows = [[(f"⭐ Оплатить {fmt_stars(plan['stars'])} ⭐", pay_link(f"vp_{plan['days']}"))]]
+        if crypto_pay.enabled():
+            rows.append([(f"💎 Оплатить {usd:g} USDT", f"cvp_{plan['days']}")])
+        rows.append([("« Назад", "shop_vip")])
+        await callback.message.answer(text, reply_markup=kb(rows))
+        return
     bonus = f" +{plan['bonus']} дн." if plan.get("bonus") else ""
     usd = _usd(plan)
     text = (f"💎 <b>VIP {name}</b>{bonus}\n\n"
@@ -389,7 +401,8 @@ async def crypto_vip_plan(callback: CallbackQuery, lang: str):
         return
     title = "💎 VIP навсегда" if plans.is_lifetime(plan) else f"💎 VIP {plan['days']} дн."
     await _crypto_invoice(callback.message, callback.from_user.id, title, plan["stars"],
-                          kind="vip", vip_days=plan["days"])
+                          kind="vip", vip_days=plan["days"],
+                          usd_amount=plan.get("usd") if plans.is_lifetime(plan) else None)
 
 
 @router.callback_query(F.data == "cvip")

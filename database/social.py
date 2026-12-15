@@ -22,7 +22,7 @@ from database.db import (
 # РЕЙТИНГИ
 # ==================================================
 
-TOP_CATEGORIES = ("authors", "photos", "videos", "referrals", "activity", "xp", "rich")
+TOP_CATEGORIES = ("content", "referrals", "activity", "xp", "rich")
 ALL_TIME_ONLY = ("xp", "rich")
 TOP_PERIODS = ("week", "month", "all")
 
@@ -48,20 +48,19 @@ def _top_query(category, since, until=None):
     s = since.strftime(DT_FMT) if since else None
     e = until.strftime(DT_FMT) if until else None
 
-    if category in ("authors", "photos", "videos"):
+    if category == "content":
         conds = ["status = 'approved'", "owner_id IS NOT NULL", _admin_filter("owner_id")]
         params = []
-        if category != "authors":
-            conds.append("file_type = ?")
-            params.append("photo" if category == "photos" else "video")
         if s:
             conds.append("approved_at >= ?")
             params.append(s)
         if e:
             conds.append("approved_at < ?")
             params.append(e)
-        return (f"SELECT owner_id AS uid, COUNT(*) AS total, MAX(approved_at) AS last "
-                f"FROM content WHERE {' AND '.join(conds)} GROUP BY owner_id "
+        return (f"SELECT owner_id AS uid, COUNT(*) AS total, "
+                "SUM(CASE WHEN file_type='video' THEN 1 ELSE 0 END) AS videos, "
+                "SUM(CASE WHEN file_type='photo' THEN 1 ELSE 0 END) AS photos, "
+                f"MAX(approved_at) AS last FROM content WHERE {' AND '.join(conds)} GROUP BY owner_id "
                 f"ORDER BY total DESC, last ASC", params)
 
     if category in ("xp", "rich"):
@@ -96,8 +95,10 @@ def _top_query(category, since, until=None):
 
 
 def get_top(category, period="all", limit=10):
+    if category == "authors":      # совместимость со старыми вызовами, теперь это общий контент
+        category = "content"
     if category not in TOP_CATEGORIES:
-        category = "authors"
+        category = "content"
     sql, params = _top_query(category, None if category in ALL_TIME_ONLY else period_start(period))
     with conn_ctx() as conn:
         rows = conn.execute(sql + " LIMIT ?", (*params, int(limit))).fetchall()
@@ -109,12 +110,16 @@ def get_top(category, period="all", limit=10):
             out.append({
                 "rank": i, "uid": r["uid"], "total": r["total"],
                 "name": display_name(dict(u) if u else None),
+                "videos": int(r["videos"] or 0) if "videos" in r.keys() else 0,
+                "photos": int(r["photos"] or 0) if "photos" in r.keys() else 0,
                 "vip": is_vip(r["uid"]),
             })
         return out
 
 
 def get_user_rank(user_id, category, period="all"):
+    if category == "authors":
+        category = "content"
     sql, params = _top_query(category, None if category in ALL_TIME_ONLY else period_start(period))
     with conn_ctx() as conn:
         rows = conn.execute(sql + " LIMIT 1000", params).fetchall()

@@ -378,9 +378,19 @@ def _pick_item(conn, user_id, file_type, bot_id=None):
     cond = "file_type = ? AND status = 'approved'"
     base = [file_type]
     if bot_id:
-        cond += (" AND (file_bot_id = ? OR file_bot_id IS NULL "
-                 "OR storage_message_id IS NOT NULL)")
-        base.append(int(bot_id))
+        from database import partners as _partners
+        if _partners.get_bot(bot_id):
+            # Зеркалам разрешён только архив основной группы, никаких file_id/памяти.
+            from database.db import get_setting
+            group = int(get_setting("mod_chat_id") or 0)
+            if not group:
+                return None
+            cond += " AND storage_chat_id = ? AND storage_message_id IS NOT NULL"
+            base.append(group)
+        else:
+            cond += (" AND (file_bot_id = ? OR file_bot_id IS NULL "
+                     "OR storage_message_id IS NOT NULL)")
+            base.append(int(bot_id))
 
     recent = get_recently_viewed(conn, user_id, file_type)
     q = f"SELECT {_ITEM_COLS} FROM content WHERE {cond}"

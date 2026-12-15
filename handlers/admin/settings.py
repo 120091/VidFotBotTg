@@ -306,7 +306,11 @@ async def modchat_set(message: Message, state: FSMContext):
     if not raw.lstrip("-").isdigit():
         await message.answer("⚠️ Нужно число. /cancel — отмена.")
         return
-    set_setting("mod_chat_id", int(raw))
+    from services import modgroups
+    if int(raw) == 0:
+        modgroups.detach_all()
+    else:
+        modgroups.attach(int(raw), make_main=True)
     audit(message, "setting", "mod_chat_id", raw)
     await state.clear()
     await message.answer(f"✅ Группа модерации: <code>{raw}</code>")
@@ -314,17 +318,18 @@ async def modchat_set(message: Message, state: FSMContext):
 
 @router.message(F.text.startswith("/setmod"), F.chat.type.in_({"group", "supergroup"}))
 async def setmod_in_group(message: Message, bot):
-    set_setting("mod_chat_id", message.chat.id)
-    audit(message, "setting", "mod_chat_id", str(message.chat.id))
-    from services import memory
-    how = await memory.connect_group(bot, message.chat.id, message.from_user.id)
+    from services import modgroups, memory
+    archive = "архив" in (message.text or "").lower() or "archive" in (message.text or "").lower()
+    kind = modgroups.attach(message.chat.id, make_main=not archive)
+    audit(message, "group_attach", str(message.chat.id), kind or "extra")
+    how = await memory.connect_group(bot, message.chat.id, message.from_user.id) if kind == "main" else "known"
+    role = "основная" if kind == "main" else "дополнительная (архив)"
     await message.answer({
-        "restored": "✅ Эта группа теперь — центр модерации NEXORA. 🧠 Память найдена — библиотека подключена, можно смотреть!",
-        "known": "✅ Эта группа теперь — центр модерации NEXORA. Библиотека уже подключена, память обновлена.",
-        "scan": "✅ Эта группа теперь — центр модерации NEXORA. Памяти пока нет — один раз подключаю материалы, потом сохраню её.",
+        "restored": "✅ Группа подключена. 🧠 Память найдена — библиотека подключена.",
+        "known": "✅ Группа подключена. Библиотека уже подключена, память обновлена.",
+        "scan": "✅ Группа подключена. Выполняется первичное сканирование материалов.",
         "busy": "✅ Группа выбрана. Подключение материалов уже идёт.",
-    }[how])
-
+    }[how] + f"\nРоль: <b>{role}</b>.\n/setmod_архив — подключить дополнительную группу.")
 
 # ---------- стикеры ----------
 

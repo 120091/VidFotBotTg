@@ -32,6 +32,24 @@ class PB(StatesGroup):
     ban = State()
 
 
+async def mirror_created_notice(bot_id, owner_id, username):
+    """Владелец проекта получает заявку с данными владельца нового зеркала."""
+    from config import OWNER_IDS
+    from database.db import get_user
+    user = get_user(owner_id) or {}
+    first = html.escape(str(user.get("first_name") or "—"))
+    nick = f"@{html.escape(str(user['username']))}" if user.get("username") else "без username"
+    text = ("🪞 <b>Создано новое зеркало — ожидает доступ к архиву</b>\n\n"
+            f"Бот: @{html.escape(str(username or 'unknown'))}\n"
+            f"ID бота: <code>{int(bot_id)}</code>\n"
+            f"Создатель: {first} · {nick}\n"
+            f"ID создателя: <code>{int(owner_id)}</code>\n\n"
+            "Добавь зеркало в группу модерации/архива и выдай ему доступ. "
+            "До одобрения пользователям показывается сообщение об ожидании контента.")
+    for admin_id in sorted(OWNER_IDS):
+        await botpool.notify_user(admin_id, text)
+
+
 def _title(b):
     return "@" + (b["username"] or str(b["bot_id"]))
 
@@ -205,6 +223,7 @@ async def managed(update: ManagedBotUpdated, bot):
     if len(partners.list_bots(owner)) >= _limit(owner) \
             or not partners.add_bot(new.id, owner, new.username, token):
         return
+    await mirror_created_notice(new.id, owner, new.username)
     from services import mirrors
     ok, why = await mirrors.connect(new.id)
     if ok:
@@ -259,6 +278,7 @@ async def got_token(message: Message, state: FSMContext, bot):
         await message.answer("⚠️ Этот бот принадлежит другому пользователю.")
         return
     await state.clear()
+    await mirror_created_notice(me.id, message.from_user.id, me.username)
     from services import mirrors
     ok, why = await mirrors.connect(me.id)
     if ok:

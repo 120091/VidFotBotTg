@@ -20,7 +20,9 @@ CALLBACK_FEATURE = {"p_mirrors": "mirrors", "mirror_submit": "mirrors", "p_lang"
                     "p_promo": "promo", "fav": "favs", "gift": "transfer", "p_gift": "transfer", "p_notify": "notify", "p_bots": "partners", "g_": "games", "gp_": "games", "gb_": "games", "pb_": "partners", "setlang_": "lang", "shop_": "shop", "buy_": "shop"}
 
 
-PENDING_TEXT = "⏳ Загрузка контента, подождите…\n⏳ Loading content, please wait…"
+PENDING_TEXT = ("⏳ <b>Пока нет доступа к контенту.</b>\n\n"
+                "Владелец ещё не подключил это зеркало к архиву. Мы ждём одобрения доступа — "
+                "попробуй зайти позже.")
 
 
 class UserContext(BaseMiddleware):
