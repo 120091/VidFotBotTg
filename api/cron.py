@@ -9,11 +9,17 @@ Jobs
 ----
 ``job`` (query parameter, optional)
     ``auto`` (default) — periodic maintenance: scheduler tick + Pay maintenance.
+    ``env``            — report which required variables are present (names only).
+    ``ping``           — prove the function is reachable and authorised.
+    ``db``             — connect to the database and count its tables.
     ``init``           — build the runtime and create the database schema.
-    ``status``         — read-only: report DB table count and Telegram webhook
-                         state for the main and Pay bots.
+    ``status``         — read-only: DB tables plus Telegram webhook state.
     ``webhooks``       — register Telegram webhooks (``mode=set``, default) or
                          remove them (``mode=delete``) for rollback.
+
+Diagnostic jobs answer with HTTP 200 and an ``ok`` flag so the result survives
+proxies that hide error bodies; the failing stage and the exception *type* are
+reported, never the exception text (it may embed the database URL).
 """
 from __future__ import annotations
 
@@ -21,6 +27,7 @@ import hmac
 import json
 import os
 import sys
+import traceback
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -30,6 +37,18 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 DEFAULT_BASE_URL = "https://nexora-main-pay.vercel.app"
+
+REQUIRED_ENV = (
+    "NEXORA_DATABASE_URL",
+    "BOT_TOKEN",
+    "PAY_BOT_TOKEN",
+    "ADMIN_IDS",
+    "MAIN_WEBHOOK_SECRET",
+    "PAY_WEBHOOK_SECRET",
+    "CRON_SECRET",
+)
+
+_STAGE = {"name": "bootstrap"}
 
 
 def _bearer_ok(header_value: str, secret: str) -> bool:
@@ -47,24 +66,24 @@ def _base_url() -> str:
     return (os.getenv("VERCEL_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
 
 
-def _table_count():
-    """Number of tables in the application database (None when unsupported)."""
-    try:
-        from database.db import conn_ctx
+def _env_report():
+    return {name: bool((os.getenv(name) or "").strip()) for name in REQUIRED_ENV}
 
-        with conn_ctx() as conn:
-            row = conn.execute(
-                "SELECT count(*) AS n FROM information_schema.tables "
-                "WHERE table_schema = 'public'"
-            ).fetchone()
-        if row is None:
-            return None
-        try:
-            return int(row["n"])
-        except (TypeError, KeyError, IndexError):
-            return int(row[0])
-    except Exception as exc:  # pragma: no cover - diagnostics only
-        return f"unavailable ({type(exc).__name__})"
+
+def _table_count():
+    """Number of tables in the application database."""
+    from database.db import conn_ctx
+
+    with conn_ctx() as conn:
+        row = conn.execute(
+            "SELECT count(*) AS n FROM information_schema.tables WHERE table_schema = 'public'"
+        ).fetchone()
+    if row is None:
+        return 0
+    try:
+        return int(row["n"])
+    except (TypeError, KeyError, IndexError):
+        return int(row[0])
 
 
 async def _bot_identity(bot):
@@ -88,12 +107,20 @@ async def _webhook_info(bot):
     }
 
 
+async def _runtime_ready():
+    from api.telegram import _main_runtime, _pay_runtime
+
+    _STAGE["name"] = "main runtime"
+    await _main_runtime()
+    _STAGE["name"] = "pay runtime"
+    await _pay_runtime()
+
+
 async def _webhook_targets():
-    """[(bot, bot_key, secret_env)] for the primary bot, mirrors and Pay."""
+    """[(bot, bot_key, secret_env_name, dispatcher)] for primary, mirrors and Pay."""
     from loader import bot as primary_bot, dp, mirror_bots
     import pay_bot
 
-    await _runtime_ready()
     targets = [(primary_bot, str(primary_bot.id), "MAIN_WEBHOOK_SECRET", dp)]
     for mirror in mirror_bots:
         targets.append((mirror, str(mirror.id), "MAIN_WEBHOOK_SECRET", dp))
@@ -101,27 +128,25 @@ async def _webhook_targets():
     return targets
 
 
-async def _runtime_ready():
-    from api.telegram import _main_runtime, _pay_runtime
-
-    await _main_runtime()
-    await _pay_runtime()
-
-
 async def _run_job(job: str, mode: str = "set"):
-    if job in ("", "auto"):
-        await _runtime_ready()
-        from services.scheduler import run_serverless_once
+    if job == "ping":
+        _STAGE["name"] = "ping"
+        return {"service": "nexora-main-pay", "env": _env_report(),
+                "base_url": _base_url()}
 
-        await run_serverless_once()
-        import pay_bot
+    if job == "env":
+        _STAGE["name"] = "env"
+        return {"env": _env_report(),
+                "optional": {"CRYPTO_PAY_TOKEN": bool((os.getenv("CRYPTO_PAY_TOKEN") or "").strip())}}
 
-        return {"main": "ok", "pay": await pay_bot.maintenance_once()}
+    if job == "db":
+        _STAGE["name"] = "database"
+        return {"tables": _table_count()}
 
     if job == "init":
         await _runtime_ready()
+        _STAGE["name"] = "identity"
         from loader import bot as primary_bot
-
         import pay_bot
 
         return {
@@ -133,11 +158,11 @@ async def _run_job(job: str, mode: str = "set"):
 
     if job == "status":
         await _runtime_ready()
+        _STAGE["name"] = "status"
         from loader import bot as primary_bot, mirror_bots
-
         import pay_bot
 
-        result = {
+        return {
             "tables": _table_count(),
             "main_bot": await _bot_identity(primary_bot),
             "pay_bot": await _bot_identity(pay_bot.bot),
@@ -145,9 +170,10 @@ async def _run_job(job: str, mode: str = "set"):
             "pay_webhook": await _webhook_info(pay_bot.bot),
             "mirror_count": len(mirror_bots),
         }
-        return result
 
     if job == "webhooks":
+        await _runtime_ready()
+        _STAGE["name"] = "webhooks"
         targets = await _webhook_targets()
         base = _base_url()
         registered = {}
@@ -175,6 +201,17 @@ async def _run_job(job: str, mode: str = "set"):
                     await bot.session.close()
         return {"mode": mode, "targets": registered}
 
+    if job in ("", "auto"):
+        await _runtime_ready()
+        _STAGE["name"] = "scheduler"
+        from services.scheduler import run_serverless_once
+
+        await run_serverless_once()
+        _STAGE["name"] = "pay maintenance"
+        import pay_bot
+
+        return {"main": "ok", "pay": await pay_bot.maintenance_once()}
+
     raise ValueError("unknown job")
 
 
@@ -198,14 +235,21 @@ class handler(BaseHTTPRequestHandler):
             return self._send(401, {"ok": False, "error": "unauthorized"})
         job = (query.get("job") or [""])[0]
         mode = (query.get("mode") or ["set"])[0]
+        _STAGE["name"] = "bootstrap"
         try:
             from api.telegram import _run
 
             result = _run(_run_job(job, mode), timeout=55)
         except ValueError:
-            return self._send(404, {"ok": False, "error": "unknown job"})
+            return self._send(200, {"ok": False, "error": "unknown job"})
         except Exception as exc:
-            print(f"[NEXORA cron] job failed: {type(exc).__name__}")
-            return self._send(500, {"ok": False, "error": "maintenance failed",
-                                    "type": type(exc).__name__})
-        return self._send(200, {"ok": True, "result": result})
+            print(f"[NEXORA cron] job {job!r} failed at stage {_STAGE['name']!r}: "
+                  f"{type(exc).__name__}")
+            traceback.print_exc(limit=3)
+            return self._send(200, {
+                "ok": False,
+                "job": job,
+                "stage": _STAGE["name"],
+                "type": type(exc).__name__,
+            })
+        return self._send(200, {"ok": True, "job": job, "result": result})
