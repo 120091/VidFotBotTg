@@ -356,7 +356,7 @@ async def crypto_check(callback: CallbackQuery, lang: str):
     await callback.answer("Проверяю…")
     try:
         import pay_bot
-        await crypto_pay.poll_once(pay_bot.crypto_paid, only=uid)
+        await crypto_pay.poll_once(pay_bot.crypto_paid, only=[inv_id])
     except Exception:
         pass
     row = crypto_pay.get_invoice(inv_id) or {}
